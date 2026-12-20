@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1D4ED8"/>
+  <rect x="176" y="0" width="160" height="512" fill="#FAF8F4"/>
+  <rect x="336" y="0" width="176" height="512" rx="0" fill="#C2410C"/>
+  <rect width="512" height="512" rx="112" fill="none" stroke="#151B28" stroke-opacity="0.12" stroke-width="12"/>
+  <circle cx="256" cy="256" r="142" fill="#FAF8F4" fill-opacity="0.96"/>
+  <text x="256" y="306" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="172" fill="#151B28">Fr</text>
+</svg>

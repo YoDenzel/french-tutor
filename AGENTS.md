@@ -1,19 +1,30 @@
-# AGENTS.md — French Socratic Tutor Workspace
+# AGENTS.md — Français · Socratic Tutor v2
 
-This repository tracks Denis's French learning progress and curriculum (`A1 → A2 → B1+`) for the `socratic-tutor` skill.
+Personal French learning app (PWA + FSRS Anki + Adaptive Lessons) paired with the `socratic-tutor` skill.
 
-## Source of Truth
+Live site: `https://yodenzel.github.io/french-tutor/`
 
-All progress, curriculum modules, open mistakes, learned notes, and session logs live in `data/state.js` (`window.FRENCH_STATE`).
+## Architecture
 
-## Update Rules During / After Tutoring Sessions
+- **Frontend:** Pure static ES modules (`index.html`, `styles.css`, `src/*.js`), PWA (`manifest.webmanifest`, `sw.js`), deployed on GitHub Pages.
+- **Database:** Supabase Postgres (`supabase/migrations/001_init.sql`) with 6 RLS-protected tables (`skills`, `lessons`, `attempts`, `questions`, `cards`, `reviews`) and transactional RPC `apply_debrief(p_payload jsonb, p_user_id uuid)`.
+- **Local secrets (never commit):** `~/.french-tutor.env` holds `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `LEARNER_USER_ID`.
 
-1. **Before resuming a lesson:** Read `data/state.js` to load the active branch, subskill levels (0–5), current focus, and open mistakes/review items.
-2. **Do not spoil unmastered mistakes:** Keep `spoilerLocked: true` on `mistakes[]` entries until the learner has worked through and resolved that misconception in Socratic dialogue. Once resolved, set `status: 'resolved'` and `spoilerLocked: false`.
-3. **On any level change or end of session:**
-   - Update `subskills[].level`, `evidence`, `gaps`, `lastCheckedAt`, and `nextReviewAt`.
-   - Update `meta.currentFocusSubskillId`, `meta.updatedAt`, and `meta.sessionCount`.
-   - Append any newly confirmed rules/phrases to `notes[]`.
-   - Append or update the session record in `sessions[]`.
-4. **Strict evaluation:** Follow `socratic-tutor/SKILL.md` — only raise a level after 2+ independent demonstrations including unprompted recall.
-5. **Deploying updates:** If a git remote is configured, commit changes to `data/state.js` cleanly (and push only when asked by the user).
+## Debrief Workflow («обсудим урок»)
+
+When Denis says «обсудим урок» (or starts a tutoring session):
+
+1. **Fetch pending state** in one call:
+   - Via Supabase MCP (preferred when configured), OR
+   - Via `node scripts/tutor-cli.mjs pending` (returns completed un-debriefed lessons, `attempts`, open `questions`, `skills`, and `srsSummary`).
+2. **Answer Denis's open `questions` first** — concisely, referencing the exact attached exercise context.
+3. **Run Socratic verification (`socratic-tutor/SKILL.md`):**
+   - Ask **ONE question at a time** (end immediately after the question).
+   - Target the exact `wrong`/`near` attempts, high-`lapses` Anki cards, and 1–2 unprompted transfer checks without hints.
+4. **Apply debrief atomically** via `apply_debrief` (or `node scripts/tutor-cli.mjs apply <payload.json>`):
+   - `lesson_id` + `debrief_md`
+   - `answers[]`: `{ question_id, answer_md }`
+   - `skills[]`: raise `level` only after 2+ independent checks including unprompted recall
+   - `cards[]`: new FSRS cards (`source: 'debrief'`, unique `card_key`) for weak spots
+   - `next_lesson`: next adaptive lesson (`body.steps` + `body.suggestedCards`) tailored to Denis's real gaps.
+5. **No `git push` needed** for new lessons, progress, or cards — the app syncs live from Supabase!

@@ -1,36 +1,19 @@
-# Français · Socratic Tutor Tracker
+# Français · Socratic Tutor v2
 
-Личный трекер прогресса и программа обучения французскому (A1 → A2 → B1+) для занятий с `socratic-tutor`.
+Сайт: **`https://yodenzel.github.io/french-tutor/`**
 
-Без сборки и зависимостей: открывается локально в браузере и деплоится как чистая статика на GitHub Pages или Vercel.
+Личный мобильный PWA-тутор по французскому (`A1 → A2 → B1+`): интерактивные уроки, отдельный Anki-раздел на алгоритме **FSRS (`ts-fsrs`)**, озвучка `fr-FR`, офлайн-очередь IndexedDB и синхронизация с AI-тутором через **Supabase**.
 
-## Структура
+## Как устроен цикл
 
-- `index.html`, `styles.css`, `app.js` — интерфейс (прогресс, программа, повторение со спойлерами, история и экспорт `resume from:`)
-- `data/state.js` — единый источник истины: карта навыков (0–5), программа по веткам, открытые ошибки/пробелы, шпаргалка и история сессий
-- `AGENTS.md` — правила автоматического обновления `data/state.js` для агента
+1. **На телефоне (PWA «На экран Домой»):** открываешь `Сегодня` → повторяешь карточки FSRS или проходишь урок (теория, тап по немым буквам, сборка фраз, ввод с панелью акцентов, мини-диалоги). На любом шаге жмёшь `?` — вопрос прикрепляется прямо к текущему заданию.
+2. **В чате с тутором:** пишешь **«обсудим урок»** — агент сам читает из Supabase твои попытки, открытые вопросы и проблемные карточки, разбирает вопросы и проверяет слабые места без подсказок.
+3. **Мгновенный апдейт без `git push`:** агент вызывает `apply_debrief` → на телефоне появляются ответы на вопросы, обновлённый путь, новые карточки и следующий адаптивный урок.
 
-## Как открыть локально
+## Настройка Supabase (один раз)
 
-```bash
-open ~/french-tutor/index.html
-```
-
-## Деплой (чтобы открывать с телефона)
-
-### Вариант 1: GitHub Pages
-1. Создай репозиторий на GitHub (публичный или приватный с Pro) и запушь этот каталог:
-   ```bash
-   cd ~/french-tutor
-   git remote add origin <repo-url>
-   git push -u origin main
-   ```
-2. В настройках репозитория: **Settings → Pages → Deploy from a branch → `main` / `/ (root)`**.
-3. После каждого обновления прогресса достаточно `git commit && git push`, и сайт обновится за ~30 секунд.
-
-### Вариант 2: Vercel
-```bash
-cd ~/french-tutor
-npx vercel --prod
-```
-Или подключи GitHub-репозиторий в Vercel (Framework Preset: `Other`, Output Directory: `.`).
+1. Создай проект на [supabase.com](https://supabase.com) → выполни `supabase/migrations/001_init.sql` в SQL Editor.
+2. В Authentication → Providers → Email включи Email OTP (6-значный код), создай свой аккаунт, затем выключи **Allow new users to sign up**.
+3. Пропиши `SUPABASE_URL` и `SUPABASE_ANON_KEY` в `src/config.js` и запушь в `main`.
+4. Для авто-пинга (чтобы бесплатный проект не засыпал) добавь `SUPABASE_URL` и `SUPABASE_ANON_KEY` в GitHub Repo Secrets (`Settings → Secrets → Actions`).
+5. Для локального доступа агента положи `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `LEARNER_USER_ID` в `~/.french-tutor.env` (или подключи Supabase MCP).

@@ -1,0 +1,19 @@
+{
+  "name": "Français · Socratic Tutor",
+  "short_name": "Français",
+  "description": "Личный тутор по французскому: уроки, Anki FSRS и сократический разбор",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#FAF8F4",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

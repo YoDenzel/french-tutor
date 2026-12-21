@@ -1,4 +1,4 @@
-import { CONFIG, isSupabaseConfigured } from './config.js';
+import { CONFIG } from './config.js';
 import { db } from './db.js';
 import {
   ACCENT_KEYS,
@@ -26,7 +26,10 @@ let snap = null;
 let tab = localStorage.getItem('fr-v2-tab') || 'today';
 let cardFilterTag = 'all';
 let cardSearch = '';
-const openSkillIds = new Set(['a1-reading']);
+let selectedBranch = localStorage.getItem('fr-v2-branch') || 'A1';
+let selectedSkillId = localStorage.getItem('fr-v2-skill') || 'a1-reading';
+let mobileSkillOpen = true;
+const openDebriefIds = new Set();
 
 // Focus mode: null | { mode: 'lesson', ... } | { mode: 'review', ... }
 let focus = null;
@@ -104,14 +107,60 @@ function getPhraseOfDay() {
   return PHRASES_OF_DAY[dayIndex];
 }
 
+function formatDateShort(iso) {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+}
+
+function getLessonProgress(lesson) {
+  const totalSteps = lesson?.body?.steps?.length || 0;
+  const saved = snap?.meta?.lessonProgress?.[lesson.id];
+  const stepIdx = Number(saved?.stepIdx || 0);
+  const inProgress = stepIdx > 0 && stepIdx < totalSteps && lesson.status !== 'completed';
+  const pct = totalSteps ? Math.round((stepIdx / totalSteps) * 100) : 0;
+  return { stepIdx, totalSteps, inProgress, pct };
+}
+
+function getLessonStatusMeta(lesson) {
+  const prog = getLessonProgress(lesson);
+  if (prog.inProgress) {
+    return { cls: 'is-cobalt', label: `Шаг ${prog.stepIdx + 1} из ${prog.totalSteps}`, action: 'Продолжить' };
+  }
+  if (lesson.debriefed_at) {
+    return { cls: 'is-sage', label: `Разобран${lesson.debriefed_at ? ` · ${formatDateShort(lesson.debriefed_at)}` : ''}`, action: 'Повторить' };
+  }
+  if (lesson.status === 'completed') {
+    return { cls: 'is-ochre', label: 'Ждёт разбора', action: 'Открыть' };
+  }
+  if (lesson.status === 'recommended' || lesson.status === 'active') {
+    return { cls: 'is-cobalt', label: 'Следующий', action: 'Начать' };
+  }
+  return { cls: '', label: 'Доступен', action: 'Начать' };
+}
+
+function renderMasteryMeter(level, target, size = 'sm', emphasis = '') {
+  const segs = [];
+  for (let i = 1; i <= 5; i += 1) {
+    const filled = i <= level;
+    const cls = ['meter-seg', filled ? 'is-filled' : '', i === target ? 'is-target' : ''].filter(Boolean).join(' ');
+    segs.push(`<span class="${cls}"></span>`);
+  }
+  const meterCls = ['meter', size === 'lg' ? 'meter-lg' : '', emphasis].filter(Boolean).join(' ');
+  return `<span class="${meterCls}" aria-label="Уровень ${level} из ${target}">${segs.join('')}</span>`;
+}
+
 function iconSvg(name) {
   if (name === 'today') {
-    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
   }
   if (name === 'cards') {
-    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="14" rx="2.5"/><path d="M8 3h8"/></svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="14" rx="2.5"/><path d="M8 3h8"/></svg>';
   }
-  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"/><path d="M7 15l4-5 4 3 4-7"/></svg>';
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="18" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M7.6 16.4l2.8-2.8M13.6 10.4l2.8-2.8"/></svg>';
 }
 
 function syncStatusMeta() {
@@ -128,6 +177,22 @@ function accentBarHtml() {
   ).join('')}</div>`;
 }
 
+function pluralCards(n) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} карточка`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} карточки`;
+  return `${n} карточек`;
+}
+
+function pluralLessons(n) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return `${n} урок`;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return `${n} урока`;
+  return `${n} уроков`;
+}
+
 // ---------------- AUTH VIEW ----------------
 
 function renderAuthView() {
@@ -140,8 +205,8 @@ function renderAuthView() {
           <p class="hero-sub" style="margin-top:4px;">Личный вход один раз на устройство.</p>
         </div>
         <div class="quick-chips">
-          <button class="quick-chip" type="button" data-auth-method="link" style="${!isPass ? 'background:var(--cobalt-soft);color:var(--cobalt);font-weight:650;' : ''}">Ссылка на почту</button>
-          <button class="quick-chip" type="button" data-auth-method="password" style="${isPass ? 'background:var(--cobalt-soft);color:var(--cobalt);font-weight:650;' : ''}">Пароль (iPhone PWA)</button>
+          <button class="quick-chip ${!isPass ? 'is-active' : ''}" type="button" data-auth-method="link">Ссылка на почту</button>
+          <button class="quick-chip ${isPass ? 'is-active' : ''}" type="button" data-auth-method="password">Пароль (iPhone PWA)</button>
         </div>
         ${
           !isPass
@@ -163,7 +228,7 @@ function renderAuthView() {
                  <button class="btn btn-primary btn-full" type="submit" ${authState.busy ? 'disabled' : ''}>
                    ${authState.busy ? 'Вхожу…' : 'Войти'}
                  </button>
-                 <p class="subtle" style="margin:0;font-size:0.78rem;">Если пароль ещё не задан — войди по ссылке на почту и задай его в «Путь → Настройки».</p>
+                 <p class="subtle" style="margin:0;font-size:0.8rem;">Если пароль ещё не задан — войди по ссылке на почту и задай его в «Путь → Настройки».</p>
                </form>`
         }
         ${authState.error ? `<div class="verdict-card verdict-wrong" style="font-size:0.86rem;">${esc(authState.error)}</div>` : ''}
@@ -216,7 +281,7 @@ function renderAuthView() {
   });
 }
 
-// ---------------- MAIN TABS ----------------
+// ---------------- TODAY TAB ----------------
 
 function renderTodayTab() {
   const daily = buildDailyQueue(snap.cards, snap.reviews, getLimits());
@@ -225,109 +290,165 @@ function renderTodayTab() {
   const latestDebriefed = snap.lessons
     .filter(l => l.debriefed_at)
     .sort((a, b) => new Date(b.debriefed_at) - new Date(a.debriefed_at))[0];
-  const recommendedLesson =
-    snap.lessons.find(l => l.status === 'recommended') ||
-    snap.lessons.find(l => l.status === 'active') ||
-    snap.lessons.find(l => l.status === 'available');
-  const openQuestions = snap.questions.filter(q => q.status === 'open');
 
-  // Primary CTA: reviews due first if any, otherwise recommended lesson
+  const inProgressLesson = snap.lessons.find(l => getLessonProgress(l).inProgress);
+  const recommendedLesson =
+    inProgressLesson ||
+    snap.lessons.find(l => l.status === 'active') ||
+    snap.lessons.find(l => l.status === 'recommended') ||
+    snap.lessons.find(l => l.status === 'available');
+  const recProg = recommendedLesson ? getLessonProgress(recommendedLesson) : null;
+  const openQuestions = snap.questions.filter(q => q.status === 'open');
+  const skillById = new Map(snap.skills.map(s => [s.id, s]));
+
+  // Primary action folio
   let heroHtml = '';
   if (daily.totalPending > 0) {
     const mins = Math.max(2, Math.round(daily.totalPending * 0.35));
+    const parts = [];
+    if (daily.dueCount) parts.push(`${daily.dueCount} на повторение`);
+    if (daily.newCount) parts.push(`${daily.newCount} новых`);
     heroHtml = `
-      <section class="sheet hero-action">
-        <div class="hero-kicker">Главное на сегодня</div>
-        <h2 class="hero-title">Повторить ${daily.totalPending} карточек · ~${mins} мин</h2>
-        <p class="hero-sub">
-          ${daily.dueCount ? `${daily.dueCount} на повторение` : 'Очередь повторения пуста'}${daily.newCount ? ` · ${daily.newCount} новых` : ''}.
-        </p>
-        <button class="btn btn-primary btn-full" type="button" id="start-review-hero">Начать повторение</button>
+      <section class="folio hero-folio">
+        <div class="meta-line">
+          <span class="status-label is-cobalt"><span class="status-dot"></span>Очередь FSRS</span>
+          <span>~${mins} мин</span>
+        </div>
+        <div>
+          <h2 class="hero-title">Повторить ${pluralCards(daily.totalPending)}</h2>
+          <p class="hero-sub" style="margin-top:6px;">${parts.join(' · ')}. Лимит новых на день — ${getLimits().newPerDay}.</p>
+        </div>
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" id="start-review-hero">Начать повторение</button>
+        </div>
       </section>
     `;
   } else if (recommendedLesson) {
+    const sk = skillById.get(recommendedLesson.subskill_id);
     heroHtml = `
-      <section class="sheet hero-action">
-        <div class="hero-kicker">Главное на сегодня</div>
-        <h2 class="hero-title">${esc(recommendedLesson.title)}</h2>
-        <p class="hero-sub">${esc(recommendedLesson.subtitle)} · ~${recommendedLesson.duration_min} мин</p>
-        <button class="btn btn-primary btn-full" type="button" data-start-lesson="${esc(recommendedLesson.id)}">Начать урок</button>
+      <section class="folio hero-folio">
+        <div class="meta-line">
+          <span class="status-label is-cobalt"><span class="status-dot"></span>${recProg.inProgress ? `Урок в процессе · шаг ${recProg.stepIdx + 1} из ${recProg.totalSteps}` : `Урок ${recommendedLesson.sort_order}`}</span>
+          ${sk ? `<span>${esc(sk.short_title || sk.title)}</span>` : ''}
+          <span>~${recommendedLesson.duration_min} мин</span>
+        </div>
+        <div>
+          <h2 class="hero-title">${esc(recommendedLesson.title)}</h2>
+          <p class="hero-sub" style="margin-top:6px;">${esc(recommendedLesson.subtitle)}</p>
+        </div>
+        ${recProg.inProgress ? `<div class="progress-strip"><div class="progress-strip-fill" style="width:${recProg.pct}%"></div></div>` : ''}
+        <div class="hero-actions">
+          <button class="btn btn-primary" type="button" data-start-lesson="${esc(recommendedLesson.id)}">${recProg.inProgress ? 'Продолжить урок' : 'Начать урок'}</button>
+          ${recProg.inProgress ? `<button class="btn btn-ghost btn-sm" type="button" data-restart-lesson="${esc(recommendedLesson.id)}">Начать заново</button>` : ''}
+        </div>
       </section>
     `;
   } else {
     const phrase = getPhraseOfDay();
     heroHtml = `
-      <section class="sheet hero-action">
-        <div class="hero-kicker">На сегодня всё</div>
-        <div class="fr-hero">${esc(phrase.fr)}</div>
-        <p class="hero-sub">${esc(phrase.ru)}</p>
-        ${speechSupported ? `<div><button class="btn btn-audio" type="button" data-speak="${esc(phrase.fr)}">▶ Послушать</button></div>` : ''}
+      <section class="folio hero-folio">
+        <div class="meta-line">
+          <span class="status-label is-sage"><span class="status-dot"></span>План на сегодня закрыт</span>
+        </div>
+        <div>
+          <div class="fr-hero">${esc(phrase.fr)}</div>
+          <p class="hero-sub" style="margin-top:8px;">${esc(phrase.ru)}</p>
+        </div>
+        ${speechSupported ? `<div class="hero-actions"><button class="btn btn-audio" type="button" data-speak="${esc(phrase.fr)}">▶ Послушать</button></div>` : ''}
       </section>
     `;
   }
 
-  // Tutor debrief status card
+  // Secondary lesson folio when hero was FSRS reviews
+  let secondaryLessonHtml = '';
+  if (daily.totalPending > 0 && recommendedLesson) {
+    const sk = skillById.get(recommendedLesson.subskill_id);
+    secondaryLessonHtml = `
+      <section class="folio folio-pad stack" style="gap:12px;">
+        <div class="meta-line">
+          <span class="status-label ${recProg.inProgress ? 'is-cobalt' : ''}"><span class="status-dot"></span>${recProg.inProgress ? `Продолжить · шаг ${recProg.stepIdx + 1} из ${recProg.totalSteps}` : `Следующий урок · №${recommendedLesson.sort_order}`}</span>
+          ${sk ? `<span>${esc(sk.short_title || sk.title)}</span>` : ''}
+        </div>
+        <div class="row-between" style="align-items:flex-start;flex-wrap:wrap;">
+          <div style="flex:1;min-width:210px;">
+            <div style="font-weight:640;font-size:1.02rem;line-height:1.3;">${esc(recommendedLesson.title)}</div>
+            <div class="hero-sub" style="margin-top:4px;font-size:0.88rem;">${esc(recommendedLesson.subtitle)} · ~${recommendedLesson.duration_min} мин</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${recProg.inProgress ? `<button class="btn btn-ghost btn-sm" type="button" data-restart-lesson="${esc(recommendedLesson.id)}">Сначала</button>` : ''}
+            <button class="btn btn-sm" type="button" data-start-lesson="${esc(recommendedLesson.id)}">${recProg.inProgress ? 'Продолжить' : 'Открыть урок'}</button>
+          </div>
+        </div>
+        ${recProg.inProgress ? `<div class="progress-strip"><div class="progress-strip-fill" style="width:${recProg.pct}%"></div></div>` : ''}
+      </section>
+    `;
+  }
+
+  // Tutor debrief status folio (right column on desktop)
   let tutorCardHtml = '';
   if (pendingDebrief) {
     const qNote = openQuestions.length ? ` и ${openQuestions.length} открытых вопроса` : '';
     tutorCardHtml = `
-      <section class="sheet stack" style="gap:10px;">
+      <section class="folio folio-pad stack" style="gap:10px;">
         <div class="row-between">
-          <span class="pill pill-ochre">Ждёт разбора у тутора</span>
-          ${snap.mode === 'local' ? '<button class="btn btn-sm" type="button" id="copy-local-debrief">Скопировать в чат</button>' : ''}
+          <span class="status-label is-ochre"><span class="status-dot"></span>Ждёт разбора у тутора</span>
+          ${snap.mode === 'local' ? '<button class="btn btn-sm" type="button" id="copy-local-debrief">Скопировать</button>' : ''}
         </div>
-        <div>
-          <div style="font-weight:650;">«${esc(pendingDebrief.title)}» завершён</div>
-          <p class="hero-sub" style="margin-top:4px;">
-            ${
-              snap.mode === 'cloud'
-                ? `Напиши в чате <strong>«обсудим урок»</strong> — тутор сам увидит твои попытки${qNote}.`
-                : `Пока Supabase не подключён, скопируй сводку и вставь в чат (или подключи БД для автосинка).`
-            }
-          </p>
-        </div>
+        <div style="font-weight:630;">«${esc(pendingDebrief.title)}»</div>
+        <p class="hero-sub" style="font-size:0.88rem;">
+          ${
+            snap.mode === 'cloud'
+              ? `Напиши в чате <strong>«обсудим урок»</strong> — тутор сам увидит твои попытки${qNote}.`
+              : 'Скопируй сводку и вставь в чат с тутором.'
+          }
+        </p>
       </section>
     `;
   } else if (latestDebriefed) {
     tutorCardHtml = `
-      <section class="sheet stack" style="gap:8px;">
-        <span class="pill pill-sage" style="align-self:flex-start;">Тутор разобрал урок</span>
-        <div style="font-weight:650;">${esc(latestDebriefed.title)}</div>
-        <p class="hero-sub">${esc(latestDebriefed.debrief_md || 'Разбор завершён, прогресс и карточки обновлены.')}</p>
+      <section class="folio folio-pad stack" style="gap:8px;">
+        <div class="row-between">
+          <span class="status-label is-sage"><span class="status-dot"></span>Последний разбор</span>
+          <span class="subtle" style="font-size:0.78rem;">${esc(formatDateShort(latestDebriefed.debriefed_at))}</span>
+        </div>
+        <div style="font-weight:630;">${esc(latestDebriefed.title)}</div>
+        <p class="hero-sub" style="font-size:0.88rem;white-space:pre-line;">${esc(latestDebriefed.debrief_md || 'Прогресс и карточки обновлены.')}</p>
       </section>
     `;
   } else if (openQuestions.length) {
     tutorCardHtml = `
-      <section class="sheet stack" style="gap:8px;">
-        <span class="pill pill-cobalt" style="align-self:flex-start;">Вопросы тутору · ${openQuestions.length}</span>
+      <section class="folio folio-pad stack" style="gap:8px;">
+        <span class="status-label is-cobalt"><span class="status-dot"></span>Вопросы тутору · ${openQuestions.length}</span>
         ${openQuestions
           .slice(0, 3)
-          .map(q => `<div class="well" style="font-size:0.88rem;">${esc(q.text)}</div>`)
+          .map(q => `<div class="well" style="font-size:0.86rem;">${esc(q.text)}</div>`)
           .join('')}
+      </section>
+    `;
+  } else {
+    const a1Skills = snap.skills.filter(s => s.branch === 'A1');
+    const a1Pct = Math.round(
+      (a1Skills.reduce((acc, s) => acc + Math.min(s.level, s.target), 0) /
+        Math.max(1, a1Skills.reduce((acc, s) => acc + s.target, 0))) *
+        100,
+    );
+    tutorCardHtml = `
+      <section class="folio folio-pad stack" style="gap:8px;">
+        <div class="row-between">
+          <span class="section-title">Трек A1</span>
+          <span class="subtle" style="font-size:0.84rem;">${a1Pct}% до цели</span>
+        </div>
+        <div class="progress-strip"><div class="progress-strip-fill" style="width:${a1Pct}%"></div></div>
+        <p class="hero-sub" style="font-size:0.86rem;">После урока пиши в чате «обсудим урок» — тутор разберёт ошибки и откроет следующую тему.</p>
       </section>
     `;
   }
 
-  // Secondary recommended lesson card (if hero was Reviews)
-  const secondaryLessonHtml =
-    daily.totalPending > 0 && recommendedLesson
-      ? `
-        <section class="sheet row-between" style="flex-wrap:wrap;">
-          <div style="flex:1;min-width:200px;">
-            <div class="subtle" style="font-size:0.78rem;font-weight:600;">Рекомендованный урок</div>
-            <div style="font-weight:650;margin-top:2px;">${esc(recommendedLesson.title)}</div>
-            <div class="muted" style="font-size:0.84rem;">~${recommendedLesson.duration_min} мин · ${recommendedLesson.body?.steps?.length || 0} шагов</div>
-          </div>
-          <button class="btn btn-sm" type="button" data-start-lesson="${esc(recommendedLesson.id)}">Открыть →</button>
-        </section>
-      `
-      : '';
-
   const weekHtml = `
-    <section class="sheet stack" style="gap:10px;">
+    <section class="folio folio-pad stack" style="gap:10px;">
       <div class="row-between">
-        <span style="font-size:0.86rem;font-weight:650;">Ритм недели</span>
-        <span class="subtle" style="font-size:0.8rem;">Сегодня: ${daily.reviewedToday} карт.</span>
+        <span class="section-title">Ритм недели</span>
+        <span class="subtle" style="font-size:0.82rem;">Сегодня: ${daily.reviewedToday}</span>
       </div>
       <div class="week-dots">
         ${week
@@ -345,20 +466,33 @@ function renderTodayTab() {
   `;
 
   return `
-    <div>
-      <p class="today-greeting">Bonjour, ${esc(CONFIG.LEARNER_NAME)}</p>
-      <h1 class="today-h1">Сегодня</h1>
+    <div class="page-head">
+      <div>
+        <p class="page-meta">Bonjour, ${esc(CONFIG.LEARNER_NAME)}</p>
+        <h1 class="page-title">Сегодня</h1>
+      </div>
     </div>
-    ${heroHtml}
-    ${tutorCardHtml}
-    ${secondaryLessonHtml}
-    ${weekHtml}
+    <div class="today-grid">
+      <div class="today-main">
+        ${heroHtml}
+        ${secondaryLessonHtml}
+      </div>
+      <div class="today-side">
+        ${tutorCardHtml}
+        ${weekHtml}
+      </div>
+    </div>
   `;
 }
+
+// ---------------- CARDS TAB ----------------
 
 function renderCardsTab() {
   const daily = buildDailyQueue(snap.cards, snap.reviews, getLimits());
   const forecast = buildForecast7Days(snap.cards);
+  if (forecast[0]) {
+    forecast[0] = { ...forecast[0], count: Math.max(forecast[0].count, daily.totalPending) };
+  }
   const maxBar = Math.max(1, ...forecast.map(f => f.count));
 
   const allTags = Array.from(new Set(snap.cards.flatMap(c => c.tags || []))).sort();
@@ -381,221 +515,437 @@ function renderCardsTab() {
   };
 
   return `
-    <div class="row-between">
+    <div class="page-head">
       <div>
-        <h1 class="today-h1">Карточки</h1>
-        <p class="hero-sub">FSRS · целевое удержание ${Math.round(CONFIG.TARGET_RETENTION * 100)}%</p>
+        <p class="page-meta">FSRS · целевое удержание ${Math.round(CONFIG.TARGET_RETENTION * 100)}%</p>
+        <h1 class="page-title">Карточки</h1>
       </div>
-      <button class="btn btn-sm" type="button" id="open-add-card">+ Карточка</button>
+      <button class="btn btn-sm" type="button" id="open-add-card" style="white-space:nowrap;">+ Карточка</button>
     </div>
 
-    <section class="sheet hero-action">
-      <div class="row-between">
-        <div>
-          <div class="hero-kicker">Очередь сейчас</div>
-          <div class="hero-title" style="margin-top:2px;">
-            ${daily.totalPending ? `${daily.totalPending} к повторению` : 'Очередь пуста'}
-          </div>
-          <div class="hero-sub">
-            Повторений: ${daily.dueCount} · Новых: ${daily.newCount} (лимит ${getLimits().newPerDay}/день)
-          </div>
+    <section class="folio cards-overview">
+      <div class="cards-overview-pane">
+        <div class="stack" style="gap:6px;">
+          <span class="status-label ${daily.totalPending ? 'is-cobalt' : 'is-sage'}"><span class="status-dot"></span>${daily.totalPending ? 'Очередь на сегодня' : 'Очередь закрыта'}</span>
+          <div class="hero-title">${daily.totalPending ? `${pluralCards(daily.totalPending)} к повторению` : 'На сегодня всё повторено'}</div>
+          <div class="hero-sub" style="font-size:0.88rem;">Повторений: ${daily.dueCount} · Новых: ${daily.newCount} (лимит ${getLimits().newPerDay}/день)</div>
         </div>
         ${
           daily.totalPending
-            ? '<button class="btn btn-primary" type="button" id="start-review-cards">Повторить</button>'
-            : '<span class="pill pill-sage">Готово</span>'
+            ? '<div><button class="btn btn-primary" type="button" id="start-review-cards">Начать повторение</button></div>'
+            : ''
         }
       </div>
+
+      <div class="cards-overview-pane">
+        <div class="row-between">
+          <span class="section-title">Прогноз на 7 дней</span>
+          <span class="subtle" style="font-size:0.82rem;">В колоде: ${snap.cards.length}</span>
+        </div>
+        <div class="forecast">
+          ${forecast
+            .map(
+              f => `
+                <div class="forecast-col">
+                  <span class="forecast-count">${f.count || ''}</span>
+                  <div class="forecast-bar ${f.offset === 0 ? 'is-today' : ''}" style="height:${Math.max(6, Math.round((f.count / maxBar) * 52))}px;"></div>
+                  <span class="forecast-label">${f.label}</span>
+                </div>
+              `,
+            )
+            .join('')}
+        </div>
+      </div>
     </section>
 
-    <section class="sheet">
-      <div class="row-between">
-        <span style="font-weight:650;font-size:0.92rem;">Прогноз на 7 дней</span>
-        <span class="subtle" style="font-size:0.8rem;">Всего карточек: ${snap.cards.length}</span>
+    <section class="folio">
+      <div class="ledger-head">
+        <input class="ui-input" id="card-search" type="search" aria-label="Поиск по карточкам" placeholder="Поиск по фразе, переводу или заметке…" value="${esc(cardSearch)}" />
+        <div class="filter-strip">
+          <button class="filter-chip ${cardFilterTag === 'all' ? 'is-active' : ''}" type="button" data-card-tag="all">Все (${snap.cards.length})</button>
+          ${allTags
+            .map(
+              t =>
+                `<button class="filter-chip ${cardFilterTag === t ? 'is-active' : ''}" type="button" data-card-tag="${esc(t)}">${esc(t)}</button>`,
+            )
+            .join('')}
+        </div>
       </div>
-      <div class="forecast">
-        ${forecast
-          .map(
-            f => `
-              <div class="forecast-col">
-                <span class="forecast-count">${f.count || ''}</span>
-                <div class="forecast-bar ${f.offset === 0 ? 'is-today' : ''}" style="height:${Math.max(6, Math.round((f.count / maxBar) * 52))}px;"></div>
-                <span class="forecast-label">${f.label}</span>
-              </div>
-            `,
-          )
-          .join('')}
-      </div>
-    </section>
-
-    <section class="sheet stack">
-      <input class="ui-input" id="card-search" type="search" placeholder="Поиск по карточкам…" value="${esc(cardSearch)}" />
-      <div class="quick-chips">
-        <button class="quick-chip" type="button" data-card-tag="all" style="${cardFilterTag === 'all' ? 'background:var(--cobalt-soft);color:var(--cobalt);font-weight:650;' : ''}">Все (${snap.cards.length})</button>
-        ${allTags
-          .map(
-            t =>
-              `<button class="quick-chip" type="button" data-card-tag="${esc(t)}" style="${cardFilterTag === t ? 'background:var(--cobalt-soft);color:var(--cobalt);font-weight:650;' : ''}">${esc(t)}</button>`,
-          )
-          .join('')}
-      </div>
-      <div class="stack" style="gap:8px;">
+      <div class="ledger-list">
         ${
           filtered.length
             ? filtered
                 .map(c => {
                   const isDue = Number(c.state) === 0 || new Date(c.due) <= new Date();
                   return `
-                    <div class="card-row">
-                      <div style="min-width:0;">
+                    <div class="ledger-row">
+                      <div style="min-width:0;flex:1;">
                         <div class="card-row-fr">${esc(c.front?.primary || c.tts_text)}</div>
-                        <div class="card-row-sub">${esc(kindNames[c.kind] || c.kind)} · ${c.reps ? `повторений: ${c.reps}` : 'новая'}</div>
+                        <div class="card-row-sub">${esc(kindNames[c.kind] || c.kind)} · ${c.reps ? `повторений: ${c.reps}` : 'новая'}${c.back?.primary ? ` · ${esc(c.back.primary)}` : ''}</div>
                       </div>
-                      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                      <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+                        <span class="status-label ${isDue ? 'is-cobalt' : ''}"><span class="status-dot"></span>${isDue ? 'пора' : 'позже'}</span>
                         ${c.tts_text && speechSupported ? `<button class="icon-btn" type="button" data-speak="${esc(c.tts_text)}" aria-label="Послушать">▶</button>` : ''}
-                        <span class="pill ${isDue ? 'pill-cobalt' : ''}">${isDue ? 'пора' : 'позже'}</span>
                       </div>
                     </div>
                   `;
                 })
                 .join('')
-            : '<p class="muted" style="margin:6px 0;">Ничего не найдено.</p>'
+            : '<div class="ledger-row"><span class="muted">Ничего не найдено по текущему фильтру.</span></div>'
         }
       </div>
     </section>
   `;
 }
 
-function renderPathTab() {
-  const byBranch = new Map();
-  for (const s of snap.skills) {
-    if (!byBranch.has(s.branch)) {
-      byBranch.set(s.branch, { code: s.branch, title: s.branch_title, items: [] });
-    }
-    byBranch.get(s.branch).items.push(s);
-  }
+// ---------------- PATH TAB (CURRICULUM WORKBENCH) ----------------
 
-  const branchesHtml = Array.from(byBranch.values())
-    .map(b => {
-      const doneCount = b.items.filter(s => s.level >= s.target).length;
-      return `
-        <section class="sheet">
-          <div class="path-branch-head">
-            <h2 style="margin:0;font-size:1.08rem;font-weight:700;">${esc(b.title)}</h2>
-            <span class="subtle" style="font-size:0.82rem;">${doneCount}/${b.items.length} закрыто</span>
-          </div>
-          <div class="path-timeline">
-            ${b.items
-              .map(s => {
-                const isOpen = openSkillIds.has(s.id);
-                const levelText = LEVEL_WORDS[s.level] || '';
-                const pillCls = s.level >= s.target ? 'pill-sage' : s.level >= 2 ? 'pill-cobalt' : '';
-                return `
-                  <div class="skill-node ${isOpen ? 'is-open' : ''}">
-                    <button class="skill-node-btn" type="button" data-toggle-skill="${esc(s.id)}">
-                      <span style="font-weight:600;">${s.sort_order}. ${esc(s.title)}</span>
-                      <span class="pill ${pillCls}">${esc(levelText)}</span>
-                    </button>
-                    <div class="skill-node-body">
-                      ${
-                        s.gaps?.length
-                          ? `<div style="margin-bottom:8px;"><strong>Над чем работаем:</strong><ul>${s.gaps.map(g => `<li>${esc(g)}</li>`).join('')}</ul></div>`
-                          : ''
-                      }
-                      <div><strong>Программа темы:</strong><ul>${(s.syllabus || []).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+function renderSkillInspectorHtml(skill, lessonsForSkill, { inlineMobile = false } = {}) {
+  if (!skill) return '';
+  const levelWord = LEVEL_WORDS[skill.level] || '';
+  const nextLevel = Math.min(5, skill.level + 1);
+  const nextCriterion = skill.criteria?.[nextLevel] || skill.criteria?.[skill.target] || '';
+  const meterEmphasis = skill.level >= skill.target ? 'is-mastered' : skill.level > 0 ? 'is-focus' : '';
+
+  const lessonsHtml = lessonsForSkill.length
+    ? `
+      <div class="inspector-section">
+        <div class="inspector-label">Уроки по теме</div>
+        <div>
+          ${lessonsForSkill
+            .map(l => {
+              const st = getLessonStatusMeta(l);
+              const prog = getLessonProgress(l);
+              return `
+                <div class="lesson-inline-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+                  <div class="row-between" style="align-items:flex-start;">
+                    <div style="min-width:0;flex:1;">
+                      <div style="font-weight:620;font-size:0.94rem;">${l.sort_order}. ${esc(l.title)}</div>
+                      <div class="meta-line" style="margin-top:3px;">
+                        <span class="status-label ${st.cls}"><span class="status-dot"></span>${esc(st.label)}</span>
+                        <span>~${l.duration_min} мин · ${l.body?.steps?.length || 0} шагов</span>
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-shrink:0;">
+                      ${prog.inProgress ? `<button class="btn btn-ghost btn-sm" type="button" data-restart-lesson="${esc(l.id)}">Сначала</button>` : ''}
+                      <button class="btn ${l.status === 'recommended' || prog.inProgress ? 'btn-primary' : ''} btn-sm" type="button" data-start-lesson="${esc(l.id)}">${esc(st.action)}</button>
                     </div>
                   </div>
-                `;
-              })
-              .join('')}
-          </div>
-        </section>
+                  ${prog.inProgress ? `<div class="progress-strip"><div class="progress-strip-fill" style="width:${prog.pct}%"></div></div>` : ''}
+                  ${l.debrief_md ? `<div class="debrief-note"><strong>Разбор тутора:</strong>\n${esc(l.debrief_md)}</div>` : ''}
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `
+    : `
+      <div class="inspector-section">
+        <div class="inspector-label">Уроки по теме</div>
+        <p class="hero-sub" style="font-size:0.88rem;">Урок по этому навыку тутор соберёт адаптивно после разбора текущих тем — или попроси в чате открыть его раньше.</p>
+      </div>
+    `;
+
+  const evidenceHtml = skill.evidence?.length
+    ? `
+      <div class="inspector-section">
+        <div class="inspector-label">Уже получается</div>
+        <ul class="point-list is-sage">${skill.evidence.map(e => `<li>${esc(e)}</li>`).join('')}</ul>
+      </div>
+    `
+    : '';
+
+  const gapsHtml = skill.gaps?.length
+    ? `
+      <div class="inspector-section">
+        <div class="inspector-label">Над чем работаем</div>
+        <ul class="point-list is-ochre">${skill.gaps.map(g => `<li>${esc(g)}</li>`).join('')}</ul>
+      </div>
+    `
+    : '';
+
+  const syllabusHtml = skill.syllabus?.length
+    ? `
+      <div class="inspector-section">
+        <div class="inspector-label">Программа темы</div>
+        <ol class="syllabus-list">${skill.syllabus.map(item => `<li><span>${esc(item)}</span></li>`).join('')}</ol>
+      </div>
+    `
+    : '';
+
+  const headerHtml = inlineMobile
+    ? `
+      <div class="stack" style="gap:10px;">
+        <div class="meta-line">
+          <span>Уровень ${skill.level} из ${skill.target} · ${esc(levelWord)}</span>
+        </div>
+        ${nextCriterion ? `<div class="criterion-note"><strong>Следующая ступень (${nextLevel}):</strong> ${esc(nextCriterion)}</div>` : ''}
+      </div>
+    `
+    : `
+      <div class="stack" style="gap:10px;">
+        <div class="meta-line">
+          <span>${esc(skill.branch)} · навык ${skill.sort_order} · уровень ${skill.level} из ${skill.target} (${esc(levelWord)})</span>
+        </div>
+        <h2 class="hero-title">${esc(skill.title)}</h2>
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${renderMasteryMeter(skill.level, skill.target, 'lg', meterEmphasis)}
+        </div>
+        ${nextCriterion ? `<div class="criterion-note"><strong>Следующая ступень (${nextLevel}):</strong> ${esc(nextCriterion)}</div>` : ''}
+      </div>
+    `;
+
+  return `
+    <div class="inspector-folio">
+      ${headerHtml}
+      ${lessonsHtml}
+      ${gapsHtml}
+      ${evidenceHtml}
+      ${syllabusHtml}
+    </div>
+  `;
+}
+
+function renderPathTab() {
+  const branchesMeta = [
+    { code: 'A1', label: 'База' },
+    { code: 'A2', label: 'Общение' },
+    { code: 'B1+', label: 'Беглость' },
+  ];
+
+  const byBranch = new Map();
+  for (const s of snap.skills) {
+    if (!byBranch.has(s.branch)) byBranch.set(s.branch, []);
+    byBranch.get(s.branch).push(s);
+  }
+
+  if (!byBranch.has(selectedBranch)) {
+    selectedBranch = 'A1';
+  }
+  const branchSkills = byBranch.get(selectedBranch) || [];
+  let activeSkill = branchSkills.find(s => s.id === selectedSkillId);
+  if (!activeSkill && branchSkills.length) {
+    activeSkill = branchSkills[0];
+    selectedSkillId = activeSkill.id;
+  }
+
+  const lessonsBySkill = new Map();
+  for (const l of snap.lessons) {
+    if (!lessonsBySkill.has(l.subskill_id)) lessonsBySkill.set(l.subskill_id, []);
+    lessonsBySkill.get(l.subskill_id).push(l);
+  }
+  const skillById = new Map(snap.skills.map(s => [s.id, s]));
+
+  // Overall CEFR progress summary for page subtitle
+  const activeBranchClosed = branchSkills.filter(s => s.level >= s.target).length;
+  const activeBranchPct = Math.round(
+    (branchSkills.reduce((acc, s) => acc + Math.min(s.level, s.target), 0) /
+      Math.max(1, branchSkills.reduce((acc, s) => acc + s.target, 0))) *
+      100,
+  );
+
+  const cefrRailHtml = `
+    <div class="cefr-rail" role="tablist" aria-label="Уровни CEFR">
+      ${branchesMeta
+        .map(b => {
+          const items = byBranch.get(b.code) || [];
+          const pct = Math.round(
+            (items.reduce((acc, s) => acc + Math.min(s.level, s.target), 0) /
+              Math.max(1, items.reduce((acc, s) => acc + s.target, 0))) *
+              100,
+          );
+          const isActive = selectedBranch === b.code;
+          return `
+            <button class="cefr-tab ${isActive ? 'is-active' : ''}" type="button" role="tab" aria-selected="${isActive}" data-select-branch="${esc(b.code)}">
+              <div class="cefr-tab-top">
+                <span class="cefr-code">${esc(b.code)}</span>
+                <span class="cefr-stat">${pct}%</span>
+              </div>
+              <span class="cefr-name">${esc(b.label)}</span>
+              <span class="cefr-bar"><span class="cefr-bar-fill" style="width:${pct}%"></span></span>
+            </button>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  const routeRowsHtml = branchSkills
+    .map(s => {
+      const isSelected = s.id === activeSkill?.id;
+      const sLessons = lessonsBySkill.get(s.id) || [];
+      const hasFocusLesson = sLessons.some(l => l.status === 'recommended' || l.status === 'active' || getLessonProgress(l).inProgress);
+      const isMastered = s.level >= s.target;
+      const nodeCls = isMastered
+        ? 'is-mastered'
+        : hasFocusLesson || isSelected
+          ? 'is-focus'
+          : s.level > 0
+            ? 'is-started'
+            : '';
+      const meterCls = isMastered ? 'is-mastered' : hasFocusLesson || isSelected ? 'is-focus' : '';
+      const levelWord = LEVEL_WORDS[s.level] || '';
+      const activeProg = sLessons.map(getLessonProgress).find(p => p.inProgress);
+      const metaParts = [levelWord];
+      if (activeProg) metaParts.push(`шаг ${activeProg.stepIdx + 1}/${activeProg.totalSteps}`);
+      else if (sLessons.length) metaParts.push(pluralLessons(sLessons.length));
+
+      return `
+        <div class="route-entry ${isSelected ? 'is-selected' : ''}">
+          <button class="route-row" type="button" data-select-skill="${esc(s.id)}" aria-expanded="${isSelected && mobileSkillOpen}">
+            <span class="route-node ${nodeCls}"></span>
+            <div style="min-width:0;flex:1;">
+              <div class="route-row-title">${esc(s.title)}</div>
+              <div class="route-row-meta">${esc(metaParts.join(' · '))}</div>
+            </div>
+            ${renderMasteryMeter(s.level, s.target, 'sm', meterCls)}
+          </button>
+          ${
+            isSelected && mobileSkillOpen
+              ? `<div class="inspector-mobile">${renderSkillInspectorHtml(s, sLessons, { inlineMobile: true })}</div>`
+              : ''
+          }
+        </div>
       `;
     })
     .join('');
 
-  const lessonsListHtml = `
-    <section class="sheet stack" style="gap:10px;">
-      <h2 style="margin:0;font-size:1.05rem;font-weight:700;">Уроки и разборы</h2>
-      ${snap.lessons
-        .map(l => {
-          const badge =
-            l.debriefed_at
-              ? '<span class="pill pill-sage">Разобран</span>'
-              : l.status === 'completed'
-                ? '<span class="pill pill-ochre">Ждёт разбора</span>'
-                : l.status === 'recommended'
-                  ? '<span class="pill pill-cobalt">Следующий</span>'
-                  : '<span class="pill">Доступен</span>';
-          return `
-            <div class="card-row">
-              <div style="min-width:0;">
-                <div style="font-weight:600;">${l.sort_order}. ${esc(l.title)}</div>
-                <div class="card-row-sub">${esc(l.subtitle)}</div>
+  const allLessonsLedgerHtml = `
+    <section class="folio">
+      <div class="route-pane-head">
+        <h2 class="section-title">Все уроки и разборы</h2>
+        <span class="subtle" style="font-size:0.82rem;">${pluralLessons(snap.lessons.length)}</span>
+      </div>
+      <div class="ledger-list">
+        ${snap.lessons
+          .map(l => {
+            const st = getLessonStatusMeta(l);
+            const prog = getLessonProgress(l);
+            const sk = skillById.get(l.subskill_id);
+            const hasDebrief = Boolean(l.debrief_md);
+            const debriefOpen = openDebriefIds.has(l.id);
+            return `
+              <div style="border-top:1px solid var(--hairline);" class="ledger-group">
+                <div class="ledger-row" style="border-top:0;">
+                  <div style="min-width:0;flex:1;">
+                    <div style="font-weight:620;font-size:0.95rem;">${l.sort_order}. ${esc(l.title)}</div>
+                    <div class="meta-line" style="margin-top:3px;">
+                      <span class="status-label ${st.cls}"><span class="status-dot"></span>${esc(st.label)}</span>
+                      ${sk ? `<span>${esc(sk.short_title || sk.title)}</span>` : ''}
+                      <span>~${l.duration_min} мин</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+                    ${hasDebrief ? `<button class="btn btn-ghost btn-sm" type="button" data-toggle-debrief="${esc(l.id)}">${debriefOpen ? 'Скрыть разбор' : 'Разбор'}</button>` : ''}
+                    ${prog.inProgress ? `<button class="btn btn-ghost btn-sm" type="button" data-restart-lesson="${esc(l.id)}">Сначала</button>` : ''}
+                    <button class="btn btn-sm" type="button" data-start-lesson="${esc(l.id)}">${esc(st.action)}</button>
+                  </div>
+                </div>
+                ${
+                  hasDebrief && debriefOpen
+                    ? `<div class="ledger-expand-row"><div class="debrief-note">${esc(l.debrief_md)}</div></div>`
+                    : ''
+                }
               </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-                ${badge}
-                <button class="btn btn-sm" type="button" data-start-lesson="${esc(l.id)}">Открыть</button>
-              </div>
-            </div>
-          `;
-        })
-        .join('')}
+            `;
+          })
+          .join('')}
+      </div>
     </section>
   `;
 
   const answeredQs = snap.questions.filter(q => q.status === 'answered');
   const qaHtml = answeredQs.length
     ? `
-      <section class="sheet stack" style="gap:10px;">
-        <h2 style="margin:0;font-size:1.05rem;font-weight:700;">Ответы тутора на твои вопросы</h2>
-        ${answeredQs
-          .map(
-            q => `
-              <div class="well stack" style="gap:4px;">
-                <div style="font-weight:600;font-size:0.9rem;">${esc(q.text)}</div>
-                <div class="muted" style="font-size:0.86rem;">${esc(q.answer_md || '')}</div>
-              </div>
-            `,
-          )
-          .join('')}
+      <section class="folio">
+        <div class="route-pane-head">
+          <h2 class="section-title">Ответы тутора</h2>
+          <span class="subtle" style="font-size:0.82rem;">${answeredQs.length}</span>
+        </div>
+        <div class="ledger-list">
+          ${answeredQs
+            .map(
+              q => `
+                <div class="ledger-row" style="flex-direction:column;align-items:flex-start;gap:5px;">
+                  <div class="row-between" style="width:100%;">
+                    <span style="font-weight:620;font-size:0.93rem;">${esc(q.text)}</span>
+                    <span class="subtle" style="font-size:0.78rem;">${esc(formatDateShort(q.answered_at))}</span>
+                  </div>
+                  <div class="muted" style="font-size:0.88rem;white-space:pre-line;">${esc(q.answer_md || '')}</div>
+                </div>
+              `,
+            )
+            .join('')}
+        </div>
       </section>
     `
     : '';
 
   return `
-    <div class="row-between">
+    <div class="page-head">
       <div>
-        <h1 class="today-h1">Путь</h1>
-        <p class="hero-sub">Программа A1 → A2 → B1+, уроки и разборы</p>
+        <p class="page-meta">${esc(selectedBranch)} · ${activeBranchPct}% до цели · закрыто ${activeBranchClosed} из ${branchSkills.length}</p>
+        <h1 class="page-title">Путь</h1>
       </div>
       <button class="btn btn-sm" type="button" id="open-settings">Настройки</button>
     </div>
-    ${lessonsListHtml}
+
+    ${cefrRailHtml}
+
+    <div class="path-workbench">
+      <section class="route-pane">
+        <div class="route-pane-head">
+          <h2 class="section-title">Навыки ${esc(selectedBranch)}</h2>
+          <span class="subtle" style="font-size:0.82rem;">цель: уровень 4</span>
+        </div>
+        <div class="route-list">${routeRowsHtml}</div>
+      </section>
+
+      <aside class="folio folio-pad inspector-desktop">
+        ${renderSkillInspectorHtml(activeSkill, activeSkill ? lessonsBySkill.get(activeSkill.id) || [] : [])}
+      </aside>
+    </div>
+
+    ${allLessonsLedgerHtml}
     ${qaHtml}
-    ${branchesHtml}
   `;
 }
 
 // ---------------- LESSON FOCUS MODE ----------------
 
-function startLesson(lessonId) {
+async function startLesson(lessonId, { restart = false } = {}) {
   const lesson = snap.lessons.find(l => l.id === lessonId);
   if (!lesson) return;
+  const steps = lesson.body?.steps || [];
+  let initialStep = 0;
+
+  if (restart) {
+    await db.clearLessonProgress(lesson.id);
+    await refreshSnap();
+  } else {
+    const prog = getLessonProgress(lesson);
+    if (prog.inProgress && prog.stepIdx < steps.length) {
+      initialStep = prog.stepIdx;
+    }
+  }
+
   focus = {
     mode: 'lesson',
     lessonId: lesson.id,
-    stepIdx: 0,
+    stepIdx: initialStep,
     startedAt: Date.now(),
     listens: 0,
     tapSet: new Set(),
     builtTiles: [],
     revealedLines: new Set(),
-    stepResult: null, // { verdict, userAnswer, diffHtml, expected, attemptId }
+    stepResult: null,
     summarySelectedCards: new Set((lesson.body?.suggestedCards || []).map((_, i) => i)),
-    sessionMisses: [],
   };
   render();
+  if (initialStep > 0) {
+    showToast(`Продолжаем с шага ${initialStep + 1} из ${steps.length}`);
+  }
 }
 
 async function autoCreateCardFromMistake(lesson, step) {
@@ -607,6 +957,17 @@ async function autoCreateCardFromMistake(lesson, step) {
       back: { primary: step.translation || step.word, note: `Немые буквы: ${step.correctAnswer}` },
       tts_text: step.audio || step.word,
       tags: [lesson.branch_id || 'A1', 'из урока'],
+      subskill_id: lesson.subskill_id,
+      source: 'lesson',
+      source_ref: `${lesson.slug}:${step.id}`,
+    };
+  } else if (step.kind === 'dictation') {
+    cardInput = {
+      kind: 'audio',
+      front: { primary: 'Послушай и запиши фразу', subtitle: 'Аудио-диктант из урока' },
+      back: { primary: step.accepted[0], note: step.hintRu || '' },
+      tts_text: step.audio || step.accepted[0],
+      tags: [lesson.branch_id || 'A1', 'аудио', 'из урока'],
       subskill_id: lesson.subskill_id,
       source: 'lesson',
       source_ref: `${lesson.slug}:${step.id}`,
@@ -660,9 +1021,9 @@ function renderLessonFocus() {
     bodyHtml = `
       <div class="stack">
         <div>
-          <div class="hero-kicker">Урок пройден</div>
-          <h2 class="today-h1" style="margin-top:4px;">${esc(lesson.title)}</h2>
-          <p class="hero-sub" style="margin-top:6px;">
+          <p class="page-meta">Урок пройден</p>
+          <h2 class="page-title" style="margin-top:2px;">${esc(lesson.title)}</h2>
+          <p class="hero-sub" style="margin-top:8px;">
             ${
               snap.mode === 'cloud'
                 ? 'Все попытки и вопросы сохранены в базе. Напиши тутору в чате <strong>«обсудим урок»</strong>.'
@@ -674,24 +1035,26 @@ function renderLessonFocus() {
         ${
           suggested.length
             ? `
-              <section class="sheet stack" style="gap:10px;">
-                <div class="row-between">
-                  <strong>Карточки из урока (${suggested.length})</strong>
+              <section class="folio">
+                <div class="route-pane-head">
+                  <strong style="font-size:0.95rem;">Карточки из урока (${suggested.length})</strong>
                   <button class="btn btn-sm" type="button" id="add-selected-cards">Добавить выбранные</button>
                 </div>
-                ${suggested
-                  .map(
-                    (c, idx) => `
-                      <label class="card-row" style="cursor:pointer;">
-                        <div>
-                          <div class="card-row-fr">${esc(c.front?.primary)}</div>
-                          <div class="card-row-sub">${esc(c.back?.primary)}</div>
-                        </div>
-                        <input type="checkbox" data-toggle-sugg="${idx}" ${focus.summarySelectedCards.has(idx) ? 'checked' : ''} style="width:20px;height:20px;accent-color:var(--cobalt);" />
-                      </label>
-                    `,
-                  )
-                  .join('')}
+                <div class="ledger-list">
+                  ${suggested
+                    .map(
+                      (c, idx) => `
+                        <label class="ledger-row" style="cursor:pointer;">
+                          <div>
+                            <div class="card-row-fr">${esc(c.front?.primary)}</div>
+                            <div class="card-row-sub">${esc(c.back?.primary)}</div>
+                          </div>
+                          <input type="checkbox" data-toggle-sugg="${idx}" ${focus.summarySelectedCards.has(idx) ? 'checked' : ''} style="width:19px;height:19px;accent-color:var(--cobalt);" />
+                        </label>
+                      `,
+                    )
+                    .join('')}
+                </div>
               </section>
             `
             : ''
@@ -700,7 +1063,7 @@ function renderLessonFocus() {
         ${
           lessonQuestions.length
             ? `
-              <section class="sheet stack" style="gap:8px;">
+              <section class="folio folio-pad stack" style="gap:8px;">
                 <strong>Сохранённые вопросы тутору (${lessonQuestions.length})</strong>
                 ${lessonQuestions.map(q => `<div class="well" style="font-size:0.88rem;">${esc(q.text)}</div>`).join('')}
               </section>
@@ -719,18 +1082,18 @@ function renderLessonFocus() {
   } else if (step.kind === 'theory') {
     bodyHtml = `
       <div class="stack">
-        <div class="hero-kicker">Теория</div>
+        <p class="page-meta">Теория</p>
         <h2 class="hero-title">${esc(step.title)}</h2>
-        <p class="muted" style="margin:0;font-size:0.95rem;">${esc(step.body)}</p>
-        <div class="stack" style="gap:10px;">
+        <p class="muted" style="margin:0;font-size:0.96rem;line-height:1.55;">${esc(step.body)}</p>
+        <div class="theory-list">
           ${(step.examples || [])
             .map(
               ex => `
-                <div class="sheet row-between" style="padding:14px 16px;">
+                <div class="theory-item">
                   <div>
                     <div class="fr" style="font-size:1.18rem;font-weight:600;">${esc(ex.fr)}</div>
                     <div class="subtle" style="font-size:0.82rem;font-family:var(--font-mono);margin-top:2px;">${esc(ex.phonetic || '')}</div>
-                    <div class="muted" style="font-size:0.84rem;margin-top:2px;">${esc(ex.note || '')}</div>
+                    <div class="muted" style="font-size:0.85rem;margin-top:2px;">${esc(ex.note || '')}</div>
                   </div>
                   ${
                     speechSupported
@@ -749,7 +1112,6 @@ function renderLessonFocus() {
     `;
     footerHtml = '<button class="btn btn-primary btn-full" type="button" id="lesson-next">Дальше</button>';
   } else {
-    // Interactive exercise step
     const res = focus.stepResult;
     const solved = Boolean(res);
     let innerHtml = '';
@@ -780,21 +1142,38 @@ function renderLessonFocus() {
       const chars = Array.from(step.word);
       const silentSet = new Set(step.silentIndices);
       innerHtml = `
-        <div class="muted" style="font-size:0.88rem;">${esc(step.translation || '')}</div>
+        <div class="muted" style="font-size:0.9rem;">${esc(step.translation || '')}</div>
         <div class="word-tiles">
           ${chars
             .map((ch, idx) => {
+              const tapped = focus.tapSet.has(idx);
               let cls = 'letter-tile';
-              if (solved && silentSet.has(idx)) cls += ' is-right';
-              else if (!solved && focus.tapSet.has(idx)) cls += ' is-selected';
+              if (solved) {
+                if (silentSet.has(idx) && tapped) cls += ' is-right';
+                else if (silentSet.has(idx) && !tapped) cls += ' is-missed';
+                else if (!silentSet.has(idx) && tapped) cls += ' is-wrong';
+              } else if (tapped) {
+                cls += ' is-selected';
+              }
               return `<button class="${cls}" type="button" data-tap-ch="${idx}" ${solved ? 'disabled' : ''}>${esc(ch)}</button>`;
             })
             .join('')}
         </div>
       `;
-    } else if (step.kind === 'type_recall') {
+    } else if (step.kind === 'type_recall' || step.kind === 'dictation') {
+      const isDictation = step.kind === 'dictation';
+      const audioControls = isDictation && step.audio && speechSupported
+        ? `
+          <div class="dictation-bar">
+            <button class="btn btn-primary btn-sm" type="button" data-speak="${esc(step.audio)}" data-rate="0.94" data-count-listen="1">▶ Послушать фразу</button>
+            <button class="btn btn-sm" type="button" data-speak="${esc(step.audio)}" data-rate="0.68" data-count-listen="1">Медленно 0.7×</button>
+            ${focus.listens ? `<span class="subtle" style="font-size:0.8rem;">прослушано: ${focus.listens}</span>` : ''}
+          </div>
+        `
+        : '';
       innerHtml = `
         <div class="stack" style="gap:10px;">
+          ${audioControls}
           ${step.hintRu ? `<div class="muted" style="font-size:0.86rem;">${esc(step.hintRu)}</div>` : ''}
           <input
             class="fr-input"
@@ -805,7 +1184,7 @@ function renderLessonFocus() {
             autocorrect="off"
             spellcheck="false"
             autocomplete="off"
-            placeholder="Введи по-французски…"
+            placeholder="${isDictation ? 'Запиши услышанное по-французски…' : 'Введи по-французски…'}"
             value="${esc(res?.userAnswer || '')}"
             ${solved ? 'disabled' : ''}
           />
@@ -854,7 +1233,7 @@ function renderLessonFocus() {
                 <div class="bubble ${isMe ? 'is-me' : ''}" data-toggle-line="${idx}">
                   <div class="row-between">
                     <span class="bubble-speaker">${esc(ln.speaker)}</span>
-                    ${speechSupported ? `<button class="btn-ghost btn-sm" type="button" data-speak="${esc(ln.fr)}" data-rate="0.9" style="padding:2px 6px;">▶</button>` : ''}
+                    ${speechSupported ? `<button class="btn-ghost btn-sm" type="button" data-speak="${esc(ln.fr)}" data-rate="0.9" style="padding:2px 6px;min-height:26px;">▶</button>` : ''}
                   </div>
                   <div class="fr-dialogue">${esc(ln.fr)}</div>
                   ${showRu ? `<div class="bubble-ru">${esc(ln.ru)}</div>` : '<div class="subtle" style="font-size:0.74rem;margin-top:4px;">Тап — показать перевод</div>'}
@@ -863,7 +1242,7 @@ function renderLessonFocus() {
             })
             .join('')}
         </div>
-        <div style="font-weight:650;margin-top:6px;">${esc(step.yourTurnPrompt)}</div>
+        <div style="font-weight:640;margin-top:6px;">${esc(step.yourTurnPrompt)}</div>
         <div class="option-list">
           ${step.options
             .map((opt, idx) => {
@@ -877,7 +1256,6 @@ function renderLessonFocus() {
       `;
     }
 
-    // Socratic verdict card: show correct answer (needed for SRS), leave "why" to Ask Tutor!
     let verdictHtml = '';
     if (res) {
       const cls =
@@ -906,7 +1284,7 @@ function renderLessonFocus() {
 
     bodyHtml = `
       <div class="stack">
-        <div style="font-size:1rem;font-weight:650;">${esc(step.prompt)}</div>
+        <div style="font-size:1.02rem;font-weight:640;">${esc(step.prompt)}</div>
         ${innerHtml}
         ${verdictHtml}
       </div>
@@ -914,7 +1292,12 @@ function renderLessonFocus() {
 
     if (solved) {
       footerHtml = '<button class="btn btn-primary btn-full" type="button" id="lesson-next">Дальше</button>';
-    } else if (step.kind === 'tap_silent' || step.kind === 'type_recall' || step.kind === 'tile_build') {
+    } else if (
+      step.kind === 'tap_silent' ||
+      step.kind === 'type_recall' ||
+      step.kind === 'dictation' ||
+      step.kind === 'tile_build'
+    ) {
       footerHtml = '<button class="btn btn-primary btn-full" type="button" id="lesson-check">Проверить</button>';
     } else {
       footerHtml = '';
@@ -927,7 +1310,7 @@ function renderLessonFocus() {
       <div class="focus-topbar">
         <button class="icon-btn" type="button" id="close-focus" aria-label="Закрыть">✕</button>
         <span class="subtle" style="font-size:0.84rem;">${isSummary ? 'Итог урока' : `${focus.stepIdx + 1} / ${steps.length}`}</span>
-        ${!isSummary ? '<button class="btn btn-sm" type="button" id="ask-tutor-btn">? Тутору</button>' : '<span style="width:38px;"></span>'}
+        ${!isSummary ? '<button class="btn btn-sm" type="button" id="ask-tutor-btn">? Тутору</button>' : '<span style="width:36px;"></span>'}
       </div>
       <div class="focus-body">${bodyHtml}</div>
       ${footerHtml ? `<div class="focus-footer">${footerHtml}</div>` : ''}
@@ -938,15 +1321,28 @@ function renderLessonFocus() {
 }
 
 function bindLessonFocusEvents(lesson, step, isSummary) {
-  root.querySelector('#close-focus')?.addEventListener('click', () => {
+  root.querySelector('#close-focus')?.addEventListener('click', async () => {
+    const steps = lesson.body?.steps || [];
+    const savedStep = !isSummary && focus.stepIdx > 0 ? focus.stepIdx : 0;
+    if (savedStep > 0) {
+      await db.saveLessonProgress(lesson, savedStep);
+      await refreshSnap();
+    }
     focus = null;
     render();
+    if (savedStep > 0) {
+      showToast(`Прогресс сохранён · шаг ${savedStep + 1} из ${steps.length}`);
+    }
   });
 
   root.querySelectorAll('[data-speak]').forEach(btn => {
     btn.addEventListener('click', e => {
       e.stopPropagation();
-      if (btn.dataset.countListen) focus.listens += 1;
+      if (btn.dataset.countListen) {
+        focus.listens += 1;
+        const counter = root.querySelector('.dictation-bar .subtle');
+        if (counter) counter.textContent = `прослушано: ${focus.listens}`;
+      }
       speakFrench(btn.dataset.speak, parseFloat(btn.dataset.rate || '0.94'));
     });
   });
@@ -1011,7 +1407,7 @@ function bindLessonFocusEvents(lesson, step, isSummary) {
     return;
   }
 
-  // Advance step
+  // Advance step + persist progress
   root.querySelector('#lesson-next')?.addEventListener('click', async () => {
     const steps = lesson.body?.steps || [];
     focus.stepIdx += 1;
@@ -1023,8 +1419,10 @@ function bindLessonFocusEvents(lesson, step, isSummary) {
     focus.stepResult = null;
     if (focus.stepIdx >= steps.length) {
       await db.completeLesson(lesson);
-      await refreshSnap();
+    } else {
+      await db.saveLessonProgress(lesson, focus.stepIdx);
     }
+    await refreshSnap();
     render();
   });
 
@@ -1092,7 +1490,7 @@ function bindLessonFocusEvents(lesson, step, isSummary) {
     });
   });
 
-  // Typed input & accent keypad
+  // Typed input & dictation + accent keypad
   const recallInput = root.querySelector('#recall-input');
   if (recallInput && !focus.stepResult) {
     recallInput.addEventListener('input', () => {
@@ -1109,7 +1507,7 @@ function bindLessonFocusEvents(lesson, step, isSummary) {
     });
   }
 
-  // Check button (tap_silent, type_recall, tile_build)
+  // Check button (tap_silent, type_recall, dictation, tile_build)
   root.querySelector('#lesson-check')?.addEventListener('click', async () => {
     let verdict = 'wrong';
     let userAnswer = '';
@@ -1123,7 +1521,7 @@ function bindLessonFocusEvents(lesson, step, isSummary) {
       const chars = Array.from(step.word);
       userAnswer = [...focus.tapSet].sort((a, b) => a - b).map(i => chars[i]).join(', ') || '(ничего)';
       expected = `${step.word} · немые: ${step.correctAnswer}`;
-    } else if (step.kind === 'type_recall') {
+    } else if (step.kind === 'type_recall' || step.kind === 'dictation') {
       userAnswer = recallInput?.value || '';
       const graded = gradeFrenchInput(userAnswer, step.accepted);
       verdict = graded.verdict;
@@ -1200,17 +1598,17 @@ function renderReviewFocus() {
       <div class="focus-screen">
         <div class="focus-progress-thread"><div class="focus-progress-fill" style="width:100%"></div></div>
         <div class="focus-topbar">
-          <button class="icon-btn" type="button" id="close-focus">✕</button>
+          <button class="icon-btn" type="button" id="close-focus" aria-label="Закрыть">✕</button>
           <span class="subtle" style="font-size:0.84rem;">Готово</span>
-          <span style="width:38px;"></span>
+          <span style="width:36px;"></span>
         </div>
         <div class="focus-body" style="justify-content:center;">
-          <section class="sheet stack" style="text-align:center;padding:28px 22px;">
-            <div class="hero-kicker">Сессия завершена</div>
-            <h2 class="today-h1">Сегодня: ${daily.reviewedToday} карточек, удержание ${ret}%</h2>
-            <p class="hero-sub">Завтра ждут ${tomorrow} карточек.</p>
+          <section class="folio folio-pad stack" style="text-align:center;padding:28px 24px;">
+            <p class="page-meta">Сессия завершена</p>
+            <h2 class="page-title">Сегодня: ${pluralCards(daily.reviewedToday)}, удержание ${ret}%</h2>
+            <p class="hero-sub">Завтра ждут ${pluralCards(tomorrow)}.</p>
             <div class="well stack" style="gap:6px;margin-top:8px;">
-              <div class="subtle" style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.05em;">Фраза дня</div>
+              <div class="subtle" style="font-size:0.78rem;">Фраза дня</div>
               <div class="fr" style="font-size:1.25rem;font-weight:600;">${esc(phrase.fr)}</div>
               <div class="muted" style="font-size:0.86rem;">${esc(phrase.ru)}</div>
               ${speechSupported ? `<div style="margin-top:4px;"><button class="btn btn-audio btn-sm" type="button" data-speak="${esc(phrase.fr)}">▶ Послушать</button></div>` : ''}
@@ -1236,7 +1634,7 @@ function renderReviewFocus() {
   let frontHtml = '';
   if (card.kind === 'audio') {
     frontHtml = `
-      <div class="subtle" style="font-size:0.82rem;">Только аудио</div>
+      <div class="subtle" style="font-size:0.84rem;">Только аудио</div>
       <div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0;">
         <button class="btn btn-primary" type="button" data-speak="${esc(card.tts_text)}" data-rate="0.94">▶ Прослушать</button>
         <button class="btn" type="button" data-speak="${esc(card.tts_text)}" data-rate="0.7">0.75×</button>
@@ -1246,13 +1644,19 @@ function renderReviewFocus() {
     const chars = Array.from(card.front.word);
     const silentSet = new Set(card.front.silentIndices);
     frontHtml = `
-      <div class="subtle" style="font-size:0.82rem;">${esc(card.front.subtitle || 'Отметь немые буквы')}</div>
+      <div class="subtle" style="font-size:0.84rem;">${esc(card.front.subtitle || 'Отметь немые буквы')}</div>
       <div class="word-tiles" style="justify-content:flex-start;padding:4px 0;">
         ${chars
           .map((ch, idx) => {
+            const tapped = focus.tapSet.has(idx);
             let cls = 'letter-tile';
-            if (focus.revealed && silentSet.has(idx)) cls += ' is-right';
-            else if (!focus.revealed && focus.tapSet.has(idx)) cls += ' is-selected';
+            if (focus.revealed) {
+              if (silentSet.has(idx) && tapped) cls += ' is-right';
+              else if (silentSet.has(idx) && !tapped) cls += ' is-missed';
+              else if (!silentSet.has(idx) && tapped) cls += ' is-wrong';
+            } else if (tapped) {
+              cls += ' is-selected';
+            }
             return `<button class="${cls}" type="button" data-srs-tap="${idx}" ${focus.revealed ? 'disabled' : ''}>${esc(ch)}</button>`;
           })
           .join('')}
@@ -1261,7 +1665,7 @@ function renderReviewFocus() {
   } else {
     const isFrenchFront = card.kind === 'fr_ru' || card.kind === 'cloze' || card.kind === 'pronunciation';
     frontHtml = `
-      <div class="subtle" style="font-size:0.82rem;">${esc(card.front?.subtitle || '')}</div>
+      <div class="subtle" style="font-size:0.84rem;">${esc(card.front?.subtitle || '')}</div>
       <div class="${isFrenchFront ? 'fr-hero' : 'hero-title'}">${esc(card.front?.primary || '')}</div>
       ${
         card.kind === 'fr_ru' && card.tts_text && speechSupported
@@ -1451,7 +1855,6 @@ function bindReviewFocusEvents(card, previews, needsTyping, isTapCard) {
 
       focus.queueIds.shift();
       if (rating === 1) {
-        // Re-queue failed card within session
         focus.queueIds.splice(Math.min(2, focus.queueIds.length), 0, card.id);
       } else {
         focus.doneCount += 1;
@@ -1510,7 +1913,7 @@ function renderSheet() {
         <div class="modal-sheet">
           <div class="row-between">
             <strong>Спросить тутора</strong>
-            <button class="icon-btn" type="button" id="sheet-close">✕</button>
+            <button class="icon-btn" type="button" id="sheet-close" aria-label="Закрыть">✕</button>
           </div>
           ${
             ctx.prompt || ctx.expected
@@ -1523,11 +1926,11 @@ function renderSheet() {
           }
           <div class="quick-chips">
             <button class="quick-chip" type="button" data-qchip="Почему именно так?">Почему так?</button>
-            <button class="quick-chip" type="button" data-qchip="А если поменять число или род?">А если другой род/число?</button>
-            <button class="quick-chip" type="button" data-qchip="Как это звучит в живой речи?">Как в живой речи?</button>
+            <button class="quick-chip" type="button" data-qchip="А если поменять число или род?">Другой род/число?</button>
+            <button class="quick-chip" type="button" data-qchip="Как это звучит в живой речи?">В живой речи?</button>
           </div>
           <form id="ask-sheet-form" class="stack" style="gap:10px;">
-            <textarea class="ui-input" id="ask-text" rows="3" placeholder="Напиши вопрос — разберём на созвоне в чате…" required></textarea>
+            <textarea class="ui-input" id="ask-text" rows="3" placeholder="Напиши вопрос — разберём на разборе в чате…" required></textarea>
             <button class="btn btn-primary btn-full" type="submit">Сохранить вопрос</button>
           </form>
         </div>
@@ -1564,7 +1967,7 @@ function renderSheet() {
         <div class="modal-sheet">
           <div class="row-between">
             <strong>Новая карточка Anki</strong>
-            <button class="icon-btn" type="button" id="sheet-close">✕</button>
+            <button class="icon-btn" type="button" id="sheet-close" aria-label="Закрыть">✕</button>
           </div>
           <form id="add-card-form" class="stack" style="gap:10px;">
             <select class="ui-input" id="nc-kind">
@@ -1619,7 +2022,7 @@ function renderSheet() {
         <div class="modal-sheet">
           <div class="row-between">
             <strong>Настройки</strong>
-            <button class="icon-btn" type="button" id="sheet-close">✕</button>
+            <button class="icon-btn" type="button" id="sheet-close" aria-label="Закрыть">✕</button>
           </div>
           <div class="well stack" style="gap:4px;font-size:0.86rem;">
             <div><strong>Хранилище:</strong> ${snap.mode === 'cloud' ? `Supabase (${esc(snap.userEmail)})` : 'Локально (IndexedDB)'}</div>
@@ -1638,7 +2041,7 @@ function renderSheet() {
           </form>
           ${
             snap.mode === 'cloud'
-              ? `<form id="password-form" class="stack" style="gap:8px;padding-top:10px;border-top:1px solid var(--hairline);">
+              ? `<form id="password-form" class="stack" style="gap:8px;padding-top:12px;border-top:1px solid var(--hairline);">
                    <span style="font-size:0.86rem;font-weight:600;">Пароль для iPhone PWA / Face ID</span>
                    <input class="ui-input" id="new-pass" type="password" minlength="8" required placeholder="Новый пароль (от 8 символов)" autocomplete="new-password" />
                    <button class="btn btn-sm" type="submit">Сохранить пароль</button>
@@ -1765,12 +2168,12 @@ function render() {
           </nav>
         </div>
         <div class="stack" style="gap:6px;">
-          <div class="subtle" style="font-size:0.78rem;padding:0 8px;">${esc(sync.label)}</div>
+          <div class="subtle" style="font-size:0.78rem;padding:0 10px;">${esc(sync.label)}</div>
           <button class="btn btn-ghost btn-sm" type="button" id="sidebar-theme" style="justify-content:flex-start;">Тема: ${document.documentElement.dataset.theme === 'dark' ? 'Тёмная' : 'Светлая'}</button>
         </div>
       </aside>
 
-      <main class="main-col">
+      <main class="main-col ${tab === 'path' ? 'is-wide' : ''}">
         <header class="mobile-header">
           <div class="wordmark">
             <span class="wordmark-fr">Français</span>
@@ -1819,6 +2222,10 @@ function bindMainEvents() {
     btn.addEventListener('click', () => startLesson(btn.dataset.startLesson));
   });
 
+  root.querySelectorAll('[data-restart-lesson]').forEach(btn => {
+    btn.addEventListener('click', () => startLesson(btn.dataset.restartLesson, { restart: true }));
+  });
+
   root.querySelector('#copy-local-debrief')?.addEventListener('click', () => {
     const pending = snap.lessons.find(l => l.status === 'completed' && !l.debriefed_at);
     if (!pending) return;
@@ -1829,15 +2236,45 @@ function bindMainEvents() {
     btn.addEventListener('click', () => speakFrench(btn.dataset.speak, parseFloat(btn.dataset.rate || '0.94')));
   });
 
-  root.querySelectorAll('[data-toggle-skill]').forEach(btn => {
+  // Path tab: CEFR branch switcher, skill route selection & debrief expand
+  root.querySelectorAll('[data-select-branch]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const id = btn.dataset.toggleSkill;
-      if (openSkillIds.has(id)) openSkillIds.delete(id);
-      else openSkillIds.add(id);
+      selectedBranch = btn.dataset.selectBranch;
+      localStorage.setItem('fr-v2-branch', selectedBranch);
+      const firstInBranch = snap.skills.find(s => s.branch === selectedBranch);
+      if (firstInBranch) {
+        selectedSkillId = firstInBranch.id;
+        localStorage.setItem('fr-v2-skill', selectedSkillId);
+        mobileSkillOpen = true;
+      }
       render();
     });
   });
 
+  root.querySelectorAll('[data-select-skill]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.selectSkill;
+      if (id === selectedSkillId) {
+        mobileSkillOpen = !mobileSkillOpen;
+      } else {
+        selectedSkillId = id;
+        localStorage.setItem('fr-v2-skill', selectedSkillId);
+        mobileSkillOpen = true;
+      }
+      render();
+    });
+  });
+
+  root.querySelectorAll('[data-toggle-debrief]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.toggleDebrief;
+      if (openDebriefIds.has(id)) openDebriefIds.delete(id);
+      else openDebriefIds.add(id);
+      render();
+    });
+  });
+
+  // Cards tab: tag filters & search
   root.querySelectorAll('[data-card-tag]').forEach(btn => {
     btn.addEventListener('click', () => {
       cardFilterTag = btn.dataset.cardTag;
@@ -1890,15 +2327,15 @@ async function refreshAndRender() {
 
 async function boot() {
   initTheme();
-  await initFsrs();
   await db.init();
+  await refreshAndRender();
   db.onChange(() => {
-    // Avoid disrupting active typing inside focus modes on background sync
     refreshSnap().then(() => {
       if (!focus) render();
     });
   });
-  await refreshAndRender();
+  // Load ts-fsrs in the background so first paint is never blocked on external CDN
+  initFsrs().catch(() => {});
 }
 
 boot();

@@ -155,8 +155,8 @@ class TutorDatabase {
     await this.ensureLocalSeed();
 
     if (this.session) {
-      await this.syncNow();
       this.subscribeRealtime();
+      this.syncNow();
     }
 
     window.addEventListener('online', () => {
@@ -402,6 +402,43 @@ class TutorDatabase {
     await idbPut(this.idb, 'meta', { key, value });
   }
 
+  async saveLessonProgress(lesson, stepIdx) {
+    const metaRows = await idbGetAll(this.idb, 'meta');
+    const progRow = metaRows.find(r => r.key === 'lessonProgress');
+    const progress = { ...(progRow?.value || {}) };
+    if (stepIdx > 0) {
+      progress[lesson.id] = { stepIdx, updatedAt: new Date().toISOString() };
+    } else {
+      delete progress[lesson.id];
+    }
+    await idbPut(this.idb, 'meta', { key: 'lessonProgress', value: progress });
+
+    if (stepIdx > 0 && (lesson.status === 'recommended' || lesson.status === 'available')) {
+      const updated = {
+        ...lesson,
+        status: 'active',
+        updated_at: new Date().toISOString(),
+      };
+      await idbPut(this.idb, 'lessons', updated);
+      await this.enqueueOutbox('lessons', 'update', {
+        id: updated.id,
+        status: updated.status,
+        updated_at: updated.updated_at,
+      });
+    }
+    this.emit();
+  }
+
+  async clearLessonProgress(lessonId) {
+    const metaRows = await idbGetAll(this.idb, 'meta');
+    const progRow = metaRows.find(r => r.key === 'lessonProgress');
+    const progress = { ...(progRow?.value || {}) };
+    if (lessonId in progress) {
+      delete progress[lessonId];
+      await idbPut(this.idb, 'meta', { key: 'lessonProgress', value: progress });
+    }
+  }
+
   // --- Mutations ---
 
   async recordAttempt({ lessonId, stepId, kind, promptSnapshot, answer, verdict, listens = 0, ms = 0 }) {
@@ -446,6 +483,7 @@ class TutorDatabase {
   }
 
   async completeLesson(lesson) {
+    await this.clearLessonProgress(lesson.id);
     const updated = {
       ...lesson,
       status: 'completed',

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'francais-tutor-v2-shell-2';
+const CACHE_NAME = 'francais-tutor-v2-shell-3';
 const SHELL_ASSETS = [
   './',
   './index.html',

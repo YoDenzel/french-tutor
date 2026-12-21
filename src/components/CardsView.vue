@@ -51,6 +51,25 @@ function isCardDue(due: string, state: number): boolean {
   return Number(state) === 0 || new Date(due) <= new Date();
 }
 
+function cardCatalogueTitle(c: (typeof filteredCards.value)[number]): string {
+  if (c.kind === 'audio' || c.kind === 'ru_fr') {
+    return c.back?.primary || c.tts_text || c.front?.primary || '';
+  }
+  return c.front?.primary || c.tts_text || '';
+}
+
+function cardCatalogueSub(c: (typeof filteredCards.value)[number]): string {
+  const parts = [kindNames[c.kind] || c.kind, c.reps ? `повторений: ${c.reps}` : 'новая'];
+  if (c.kind === 'ru_fr' && c.front?.primary) {
+    parts.push(c.front.primary);
+  } else if (c.kind === 'audio' && c.back?.note) {
+    parts.push(c.back.note);
+  } else if (c.back?.primary) {
+    parts.push(c.back.primary);
+  }
+  return parts.join(' · ');
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -157,11 +176,8 @@ function pad2(n: number): string {
         <div v-for="c in filteredCards" :key="c.id" class="catalogue-entry">
           <div class="catalogue-row">
             <div style="min-width: 0; flex: 1">
-              <div class="card-row-fr">{{ c.front?.primary || c.tts_text }}</div>
-              <div class="card-row-sub">
-                {{ kindNames[c.kind] || c.kind }} · {{ c.reps ? `повторений: ${c.reps}` : 'новая'
-                }}{{ c.back?.primary ? ` · ${c.back.primary}` : '' }}
-              </div>
+              <div class="card-row-fr">{{ cardCatalogueTitle(c) }}</div>
+              <div class="card-row-sub">{{ cardCatalogueSub(c) }}</div>
             </div>
             <div style="display: flex; align-items: center; gap: 14px; flex-shrink: 0">
               <span class="ed-tag" :class="{ 'is-accent': isCardDue(c.due, c.state) }">

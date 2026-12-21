@@ -1,4 +1,5 @@
 import type { Verdict } from '../types';
+import { CONFIG } from './config';
 
 export const ACCENT_KEYS = ['é', 'è', 'ê', 'ë', 'à', 'â', 'ç', 'ù', 'û', 'ô', 'î', 'ï', 'œ', '’'];
 
@@ -118,45 +119,93 @@ export function gradeFrenchInput(userInput: string, acceptedList: string[] | str
   return { verdict: 'wrong', matchedExpected: list[0] || '', diffHtml: escapeHtml(list[0] || '') };
 }
 
-export const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
-let cachedVoice: SpeechSynthesisVoice | null = null;
+// --- Native French Neural TTS (Supabase Storage MP3) + strict French Web Speech fallback ---
 
-function pickBestFrenchVoice(): SpeechSynthesisVoice | null {
-  if (!speechSupported) return null;
-  const voices = window.speechSynthesis.getVoices();
-  if (!voices.length) return null;
-  const preferred = ['Thomas', 'Amélie', 'Audrey', 'Aurélie', 'Denise', 'Henri', 'Google français'];
-  for (const name of preferred) {
-    const hit = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('fr') && v.name.includes(name));
-    if (hit) return hit;
-  }
-  return (
-    voices.find(v => v.lang && v.lang.toLowerCase() === 'fr-fr') ||
-    voices.find(v => v.lang && v.lang.toLowerCase().startsWith('fr')) ||
-    null
-  );
+export const speechSupported = typeof window !== 'undefined' && (typeof Audio !== 'undefined' || 'speechSynthesis' in window);
+
+// MUST STAY BYTE-FOR-BYTE IDENTICAL WITH scripts/generate-tts.mjs
+export function cleanTtsText(text: string): string {
+  return String(text ?? '')
+    .replace(/\s*\(\d+\)/g, '')
+    .replace(/\s*[·/]\s*/g, ', ')
+    .replace(/…/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-if (speechSupported) {
+export function ttsClipKey(rawText: string): string {
+  const s = cleanTtsText(rawText).normalize('NFC').toLowerCase();
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function getNeuralClipUrl(rawText: string): string | null {
+  if (!CONFIG.SUPABASE_URL) return null;
+  const key = ttsClipKey(rawText);
+  return `${CONFIG.SUPABASE_URL}/storage/v1/object/public/tts/${key}.mp3`;
+}
+
+let activeAudio: HTMLAudioElement | null = null;
+const missingClipKeys = new Set<string>();
+let cachedVoice: SpeechSynthesisVoice | null = null;
+
+function normLang(lang: string | undefined): string {
+  return String(lang || '').replace('_', '-').toLowerCase();
+}
+
+function pickBestFrenchVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+
+  const frFrance = voices.filter(v => normLang(v.lang) === 'fr-fr');
+  const frAny = voices.filter(v => normLang(v.lang).startsWith('fr'));
+
+  // Prefer natural French (France) voices first
+  const preferred = ['Google français', 'Denise', 'Henri', 'Audrey', 'Aurélie', 'Thomas', 'Amélie'];
+  for (const name of preferred) {
+    const hit = frFrance.find(v => v.name.includes(name)) || frAny.find(v => v.name.includes(name));
+    if (hit) return hit;
+  }
+  return frFrance[0] || frAny[0] || null;
+}
+
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   cachedVoice = pickBestFrenchVoice();
   window.speechSynthesis.onvoiceschanged = () => {
     cachedVoice = pickBestFrenchVoice();
   };
 }
 
-export function speakFrench(text: string, rate = 0.94, onEnd?: () => void): boolean {
-  if (!speechSupported || !text) return false;
-  const clean = String(text).replace(/…/g, '').replace(/\s+/g, ' ').trim();
-  if (!clean) return false;
+function speakWithWebSpeech(clean: string, rate: number, onEnd?: () => void): boolean {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
   try {
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(clean);
-    u.lang = 'fr-FR';
-    u.rate = rate;
-    if (!cachedVoice) cachedVoice = pickBestFrenchVoice();
-    if (cachedVoice) u.voice = cachedVoice;
-    if (onEnd) u.onend = onEnd;
-    window.speechSynthesis.speak(u);
+    const synth = window.speechSynthesis;
+    const wasBusy = synth.speaking || synth.pending;
+    if (wasBusy) synth.cancel();
+
+    const run = () => {
+      const voice = cachedVoice || pickBestFrenchVoice();
+      if (voice) cachedVoice = voice;
+      const u = new SpeechSynthesisUtterance(clean);
+      u.lang = voice ? voice.lang : 'fr-FR';
+      u.rate = rate;
+      if (voice) u.voice = voice;
+      if (onEnd) u.onend = onEnd;
+      synth.speak(u);
+    };
+
+    // Avoid Chrome macOS bug where cancel() + synchronous speak() drops voice selection
+    if (wasBusy) setTimeout(run, 25);
+    else run();
     return true;
   } catch {
     return false;
@@ -164,11 +213,66 @@ export function speakFrench(text: string, rate = 0.94, onEnd?: () => void): bool
 }
 
 export function stopSpeaking(): void {
-  if (speechSupported) {
+  if (activeAudio) {
+    try {
+      activeAudio.pause();
+      activeAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activeAudio = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel();
     } catch {
       // ignore
     }
   }
+}
+
+export function speakFrench(text: string, rate = 0.94, onEnd?: () => void): boolean {
+  const clean = cleanTtsText(text);
+  if (!clean) return false;
+
+  stopSpeaking();
+
+  const key = ttsClipKey(text);
+  const clipUrl = !missingClipKeys.has(key) ? getNeuralClipUrl(text) : null;
+
+  if (clipUrl && typeof Audio !== 'undefined') {
+    const audio = new Audio(clipUrl);
+    audio.preload = 'auto';
+    // Normal speed = 1.0 (neural voice already speaks naturally); slow button passes ~0.68-0.75
+    audio.playbackRate = rate < 0.85 ? Math.max(0.65, rate) : 1.0;
+    if ('preservesPitch' in audio) {
+      (audio as HTMLAudioElement & { preservesPitch: boolean }).preservesPitch = true;
+    }
+    activeAudio = audio;
+
+    let fellBack = false;
+    const fallback = () => {
+      if (fellBack) return;
+      fellBack = true;
+      missingClipKeys.add(key);
+      if (activeAudio === audio) activeAudio = null;
+      speakWithWebSpeech(clean, rate, onEnd);
+    };
+
+    audio.onerror = fallback;
+    if (onEnd) {
+      audio.onended = () => {
+        if (activeAudio === audio) activeAudio = null;
+        onEnd();
+      };
+    }
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => fallback());
+    }
+    return true;
+  }
+
+  return speakWithWebSpeech(clean, rate, onEnd);
 }

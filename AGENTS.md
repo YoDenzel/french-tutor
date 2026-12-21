@@ -29,4 +29,5 @@ When Denis says «обсудим урок» (or starts a tutoring session):
    - `skills[]`: raise `level` only after 2+ independent checks including unprompted recall
    - `cards[]`: new FSRS cards (`source: 'debrief'`, unique `card_key`) for weak spots
    - `next_lesson`: next adaptive lesson (`body.steps` + `body.suggestedCards`) tailored to Denis's real gaps (include interleaving, `shadowing`/`story`, and `free_write`).
-5. **No `git push` needed** for new lessons, progress, or cards — the app syncs live from Supabase!
+5. **Generate neural audio for new phrases:** run `node --experimental-strip-types scripts/generate-tts.mjs` so any new lesson/card phrases get `fr-FR-DeniseNeural` MP3 clips uploaded to Supabase Storage `tts` (idempotent — skips existing clips).
+6. **No `git push` needed** for new lessons, progress, cards, or audio — the app syncs live from Supabase!

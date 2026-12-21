@@ -131,7 +131,7 @@ class TutorDatabase {
           auth: {
             persistSession: true,
             autoRefreshToken: true,
-            detectSessionInUrl: false, // OTP-only, safe for iOS standalone PWA
+            detectSessionInUrl: true,
           },
         });
         const { data } = await this.supabase.auth.getSession();
@@ -185,23 +185,23 @@ class TutorDatabase {
     }
   }
 
-  // --- Auth (6-digit Email OTP) ---
+  // --- Auth (Magic Link + Password for iOS PWA / Face ID) ---
 
-  async sendOtp(email) {
+  async sendMagicLink(email) {
     if (!this.supabase) throw new Error('Supabase не настроен');
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { error } = await this.supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { shouldCreateUser: false },
+      options: { shouldCreateUser: false, emailRedirectTo: redirectTo },
     });
     if (error) throw error;
   }
 
-  async verifyOtp(email, token) {
+  async signInWithPassword(email, password) {
     if (!this.supabase) throw new Error('Supabase не настроен');
-    const { data, error } = await this.supabase.auth.verifyOtp({
+    const { data, error } = await this.supabase.auth.signInWithPassword({
       email: email.trim(),
-      token: token.trim(),
-      type: 'email',
+      password,
     });
     if (error) throw error;
     this.session = data.session;
@@ -209,6 +209,12 @@ class TutorDatabase {
     this.subscribeRealtime();
     this.emit();
     return data.session;
+  }
+
+  async updatePassword(newPassword) {
+    if (!this.supabase || !this.session) throw new Error('Нужен вход в аккаунт');
+    const { error } = await this.supabase.auth.updateUser({ password: newPassword });
+    if (error) throw error;
   }
 
   async signOut() {

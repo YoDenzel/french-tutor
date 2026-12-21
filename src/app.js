@@ -33,7 +33,7 @@ let focus = null;
 // Bottom sheet: null | { type: 'ask', ... } | { type: 'add_card' } | { type: 'settings' }
 let sheet = null;
 // Auth form state
-let authState = { email: '', step: 'email', busy: false, error: '' };
+let authState = { email: '', method: 'link', sent: false, busy: false, error: '' };
 // Undo state for FSRS review
 let lastReviewUndo = null;
 let toastTimer = null;
@@ -131,28 +131,39 @@ function accentBarHtml() {
 // ---------------- AUTH VIEW ----------------
 
 function renderAuthView() {
+  const isPass = authState.method === 'password';
   root.innerHTML = `
     <div class="auth-wrap">
       <div class="sheet auth-card stack">
         <div>
           <div class="wordmark-fr">Français</div>
-          <p class="hero-sub" style="margin-top:4px;">Личный вход по 6-значному коду из письма. Работает один раз на устройство.</p>
+          <p class="hero-sub" style="margin-top:4px;">Личный вход один раз на устройство.</p>
+        </div>
+        <div class="quick-chips">
+          <button class="quick-chip" type="button" data-auth-method="link" style="${!isPass ? 'background:var(--cobalt-soft);color:var(--cobalt);font-weight:650;' : ''}">Ссылка на почту</button>
+          <button class="quick-chip" type="button" data-auth-method="password" style="${isPass ? 'background:var(--cobalt-soft);color:var(--cobalt);font-weight:650;' : ''}">Пароль (iPhone PWA)</button>
         </div>
         ${
-          authState.step === 'email'
-            ? `<form id="auth-email-form" class="stack">
-                 <input class="ui-input" id="auth-email" type="email" required placeholder="Твой email" value="${esc(authState.email)}" autocomplete="email" />
+          !isPass
+            ? authState.sent
+              ? `<div class="verdict-card verdict-correct stack" style="gap:6px;">
+                   <strong>Ссылка отправлена</strong>
+                   <div style="font-size:0.88rem;">Открой письмо на <strong>${esc(authState.email)}</strong> в этом браузере. Потом в Настройках можно задать пароль для входа через Face ID на iPhone.</div>
+                 </div>
+                 <button class="btn btn-ghost btn-sm" type="button" id="auth-resend">Отправить ещё раз</button>`
+              : `<form id="auth-link-form" class="stack">
+                   <input class="ui-input" id="auth-email" type="email" required placeholder="Твой email" value="${esc(authState.email)}" autocomplete="email" />
+                   <button class="btn btn-primary btn-full" type="submit" ${authState.busy ? 'disabled' : ''}>
+                     ${authState.busy ? 'Отправляю ссылку…' : 'Получить ссылку для входа'}
+                   </button>
+                 </form>`
+            : `<form id="auth-pass-form" class="stack">
+                 <input class="ui-input" id="auth-email" type="email" required placeholder="Твой email" value="${esc(authState.email)}" autocomplete="username" />
+                 <input class="ui-input" id="auth-password" type="password" required placeholder="Пароль" autocomplete="current-password" />
                  <button class="btn btn-primary btn-full" type="submit" ${authState.busy ? 'disabled' : ''}>
-                   ${authState.busy ? 'Отправляю код…' : 'Получить 6-значный код'}
+                   ${authState.busy ? 'Вхожу…' : 'Войти'}
                  </button>
-               </form>`
-            : `<form id="auth-otp-form" class="stack">
-                 <p class="muted" style="margin:0;font-size:0.88rem;">Код отправлен на <strong>${esc(authState.email)}</strong></p>
-                 <input class="ui-input" id="auth-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required placeholder="000000" style="text-align:center;font-size:1.4rem;letter-spacing:0.25em;" />
-                 <button class="btn btn-primary btn-full" type="submit" ${authState.busy ? 'disabled' : ''}>
-                   ${authState.busy ? 'Проверяю…' : 'Войти'}
-                 </button>
-                 <button class="btn btn-ghost btn-sm" type="button" id="auth-back">Другой email</button>
+                 <p class="subtle" style="margin:0;font-size:0.78rem;">Если пароль ещё не задан — войди по ссылке на почту и задай его в «Путь → Настройки».</p>
                </form>`
         }
         ${authState.error ? `<div class="verdict-card verdict-wrong" style="font-size:0.86rem;">${esc(authState.error)}</div>` : ''}
@@ -160,42 +171,48 @@ function renderAuthView() {
     </div>
   `;
 
-  root.querySelector('#auth-email-form')?.addEventListener('submit', async e => {
+  root.querySelectorAll('[data-auth-method]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      authState = { ...authState, method: btn.dataset.authMethod, sent: false, error: '' };
+      render();
+    });
+  });
+
+  root.querySelector('#auth-link-form')?.addEventListener('submit', async e => {
     e.preventDefault();
     const email = root.querySelector('#auth-email').value.trim();
     if (!email) return;
-    authState = { email, step: 'email', busy: true, error: '' };
+    authState = { ...authState, email, busy: true, error: '' };
     render();
     try {
-      await db.sendOtp(email);
-      authState = { email, step: 'code', busy: false, error: '' };
+      await db.sendMagicLink(email);
+      authState = { ...authState, email, sent: true, busy: false, error: '' };
     } catch (err) {
-      authState = { email, step: 'email', busy: false, error: err?.message || 'Не удалось отправить код' };
+      authState = { ...authState, email, sent: false, busy: false, error: err?.message || 'Не удалось отправить ссылку' };
     }
     render();
   });
 
-  root.querySelector('#auth-otp-form')?.addEventListener('submit', async e => {
+  root.querySelector('#auth-resend')?.addEventListener('click', () => {
+    authState = { ...authState, sent: false, error: '' };
+    render();
+  });
+
+  root.querySelector('#auth-pass-form')?.addEventListener('submit', async e => {
     e.preventDefault();
-    const code = root.querySelector('#auth-code').value.trim();
-    if (!code) return;
-    authState.busy = true;
-    authState.error = '';
+    const email = root.querySelector('#auth-email').value.trim();
+    const password = root.querySelector('#auth-password').value;
+    if (!email || !password) return;
+    authState = { ...authState, email, busy: true, error: '' };
     render();
     try {
-      await db.verifyOtp(authState.email, code);
+      await db.signInWithPassword(email, password);
       authState.busy = false;
       await refreshAndRender();
     } catch (err) {
-      authState.busy = false;
-      authState.error = err?.message || 'Неверный или просроченный код';
+      authState = { ...authState, email, busy: false, error: err?.message || 'Неверный email или пароль' };
       render();
     }
-  });
-
-  root.querySelector('#auth-back')?.addEventListener('click', () => {
-    authState = { ...authState, step: 'email', error: '' };
-    render();
   });
 }
 
@@ -1619,6 +1636,15 @@ function renderSheet() {
             </label>
             <button class="btn btn-primary btn-full" type="submit">Сохранить лимиты</button>
           </form>
+          ${
+            snap.mode === 'cloud'
+              ? `<form id="password-form" class="stack" style="gap:8px;padding-top:10px;border-top:1px solid var(--hairline);">
+                   <span style="font-size:0.86rem;font-weight:600;">Пароль для iPhone PWA / Face ID</span>
+                   <input class="ui-input" id="new-pass" type="password" minlength="8" required placeholder="Новый пароль (от 8 символов)" autocomplete="new-password" />
+                   <button class="btn btn-sm" type="submit">Сохранить пароль</button>
+                 </form>`
+              : ''
+          }
           <div class="row-between">
             <button class="btn btn-sm" type="button" id="settings-theme">Переключить тему</button>
             ${snap.mode === 'cloud' ? '<button class="btn btn-sm" type="button" id="settings-signout">Выйти</button>' : ''}
@@ -1626,6 +1652,19 @@ function renderSheet() {
         </div>
       </div>
     `;
+
+    sheetRoot.querySelector('#password-form')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const pw = sheetRoot.querySelector('#new-pass').value;
+      if (pw.length < 8) return;
+      try {
+        await db.updatePassword(pw);
+        sheetRoot.querySelector('#new-pass').value = '';
+        showToast('Пароль сохранён — можно входить в iPhone PWA');
+      } catch (err) {
+        showToast(err?.message || 'Ошибка сохранения пароля');
+      }
+    });
 
     sheetRoot.querySelector('#limits-form')?.addEventListener('submit', async e => {
       e.preventDefault();

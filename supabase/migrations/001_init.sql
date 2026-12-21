@@ -316,6 +316,8 @@ as $$
   select now();
 $$;
 
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on public.skills, public.lessons, public.attempts, public.questions, public.cards, public.reviews to authenticated, service_role;
 revoke all on function public.apply_debrief(jsonb, uuid) from public;
 grant execute on function public.health_ping() to anon, authenticated;
 grant execute on function public.apply_debrief(jsonb, uuid) to authenticated, service_role;

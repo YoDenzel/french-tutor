@@ -49,10 +49,10 @@ async function submitPassword() {
 
 <template>
   <div class="auth-wrap">
-    <div class="sheet auth-card stack">
+    <div class="auth-folio stack">
       <div>
-        <div class="wordmark-fr">Français</div>
-        <p class="hero-sub" style="margin-top: 4px">Личный вход один раз на устройство.</p>
+        <div class="wordmark-fr" style="font-size: 2.5rem; cursor: default">Français</div>
+        <p class="muted" style="margin: 8px 0 0; font-size: 0.92rem">Личный cahier. Вход один раз на устройство.</p>
       </div>
 
       <div class="quick-chips">
@@ -83,7 +83,7 @@ async function submitPassword() {
               входа через Face ID на iPhone.
             </div>
           </div>
-          <button class="btn btn-ghost btn-sm" type="button" @click="sent = false">Отправить ещё раз</button>
+          <button class="text-action" type="button" @click="sent = false">Отправить ещё раз</button>
         </template>
         <form v-else class="stack" @submit.prevent="submitLink">
           <input
@@ -120,8 +120,8 @@ async function submitPassword() {
         <button class="btn btn-primary btn-full" type="submit" :disabled="busy">
           {{ busy ? 'Вхожу…' : 'Войти' }}
         </button>
-        <p class="subtle" style="margin: 0; font-size: 0.8rem">
-          Если пароль ещё не задан — войди по ссылке на почту и задай его в «Путь → Настройки».
+        <p class="subtle" style="margin: 0; font-size: 0.82rem">
+          Если пароль ещё не задан — войди по ссылке на почту и задай его в Настройках.
         </p>
       </form>
 

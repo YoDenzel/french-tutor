@@ -7,7 +7,7 @@ import { speakFrench, speechSupported } from '../lib/french';
 import { buildDailyQueue, buildWeekActivity } from '../lib/srs';
 import { formatDateShort, pluralCards, useTutorStore } from '../composables/useTutorStore';
 
-const { snap, limits, getLessonProgress, startLesson, startReview, showToast } = useTutorStore();
+const { snap, limits, getLessonProgress, startLesson, startReview, setTab, showToast } = useTutorStore();
 
 const daily = computed(() =>
   snap.value ? buildDailyQueue(snap.value.cards, snap.value.reviews, limits.value) : null,
@@ -54,6 +54,10 @@ const a1Pct = computed(() => {
 
 const phraseOfDay = computed(() => PHRASES_OF_DAY[Math.floor(Date.now() / 86400000) % PHRASES_OF_DAY.length]);
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
 function copyLocalDebrief() {
   if (!snap.value || !pendingDebrief.value) return;
   const lesson = pendingDebrief.value;
@@ -79,193 +83,212 @@ function copyLocalDebrief() {
 
 <template>
   <template v-if="snap && daily">
-    <div class="page-head">
-      <div>
-        <p class="page-meta">Bonjour, {{ CONFIG.LEARNER_NAME }}</p>
-        <h1 class="page-title">Сегодня</h1>
-      </div>
-    </div>
+    <!-- TOP BROADSHEET SPREAD -->
+    <section class="broadsheet-top">
+      <!-- Lead Column -->
+      <div class="broadsheet-lead">
+        <div class="meta-line">
+          <span>Bonjour, {{ CONFIG.LEARNER_NAME }}</span>
+          <span>·</span>
+          <span>{{ daily.totalPending ? `Очередь FSRS · ~${Math.max(2, Math.round(daily.totalPending * 0.35))} мин` : 'Повторения закрыты' }}</span>
+        </div>
 
-    <div class="today-grid">
-      <div class="today-main">
-        <!-- Primary Action Folio -->
-        <section v-if="daily.totalPending > 0" class="folio hero-folio">
-          <div class="meta-line">
-            <span class="status-label is-cobalt"><span class="status-dot" />Очередь FSRS</span>
-            <span>~{{ Math.max(2, Math.round(daily.totalPending * 0.35)) }} мин</span>
+        <template v-if="daily.totalPending > 0">
+          <div class="lead-metric-row">
+            <span class="display-num is-accent">{{ pad2(daily.totalPending) }}</span>
+            <div style="flex: 1; min-width: 200px">
+              <h1 class="display-title">
+                {{ pluralCards(daily.totalPending).replace(/^\d+\s+/, '') }}<br />к повторению
+              </h1>
+            </div>
           </div>
-          <div>
-            <h2 class="hero-title">Повторить {{ pluralCards(daily.totalPending) }}</h2>
-            <p class="hero-sub" style="margin-top: 6px">
-              {{ [daily.dueCount ? `${daily.dueCount} на повторение` : '', daily.newCount ? `${daily.newCount} новых` : ''].filter(Boolean).join(' · ') }}.
-              Лимит новых на день — {{ limits.newPerDay }}.
-            </p>
-          </div>
-          <div class="hero-actions">
+          <p class="muted" style="margin: 0; max-width: 48ch">
+            {{
+              [
+                daily.dueCount ? `${daily.dueCount} на повторение` : '',
+                daily.newCount ? `${daily.newCount} новых` : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            }}. Дневной лимит новых — {{ limits.newPerDay }}.
+          </p>
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 4px">
             <button id="start-review-hero" class="btn btn-primary" type="button" @click="startReview">
               Начать повторение
             </button>
+            <button
+              v-if="recommendedLesson"
+              class="text-action"
+              type="button"
+              @click="startLesson(recommendedLesson.id)"
+            >
+              или сразу к уроку №{{ recommendedLesson.sort_order }}
+            </button>
           </div>
-        </section>
+        </template>
 
-        <section v-else-if="recommendedLesson && recProg" class="folio hero-folio">
+        <template v-else-if="recommendedLesson && recProg">
           <div class="meta-line">
-            <span class="status-label is-cobalt">
-              <span class="status-dot" />
+            <span class="ed-tag is-accent">
               {{
                 recProg.inProgress
                   ? `Урок в процессе · шаг ${recProg.stepIdx + 1} из ${recProg.totalSteps}`
-                  : `Урок ${recommendedLesson.sort_order}`
+                  : `Урок ${pad2(recommendedLesson.sort_order)}`
               }}
             </span>
             <span v-if="recSkill">{{ recSkill.short_title || recSkill.title }}</span>
             <span>~{{ recommendedLesson.duration_min }} мин</span>
           </div>
-          <div>
-            <h2 class="hero-title">{{ recommendedLesson.title }}</h2>
-            <p class="hero-sub" style="margin-top: 6px">{{ recommendedLesson.subtitle }}</p>
+          <h1 class="display-title">{{ recommendedLesson.title }}</h1>
+          <p class="muted" style="margin: 0; max-width: 52ch">{{ recommendedLesson.subtitle }}</p>
+          <div v-if="recProg.inProgress" class="rule-bar" style="max-width: 380px">
+            <div class="rule-bar-fill" :style="{ width: `${recProg.pct}%` }" />
           </div>
-          <div v-if="recProg.inProgress" class="progress-strip">
-            <div class="progress-strip-fill" :style="{ width: `${recProg.pct}%` }" />
-          </div>
-          <div class="hero-actions">
+          <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-top: 4px">
             <button class="btn btn-primary" type="button" @click="startLesson(recommendedLesson.id)">
               {{ recProg.inProgress ? 'Продолжить урок' : 'Начать урок' }}
             </button>
             <button
               v-if="recProg.inProgress"
-              class="btn btn-ghost btn-sm"
+              class="text-action"
               type="button"
               @click="startLesson(recommendedLesson.id, { restart: true })"
             >
               Начать заново
             </button>
           </div>
-        </section>
+        </template>
 
-        <section v-else class="folio hero-folio">
-          <div class="meta-line">
-            <span class="status-label is-sage"><span class="status-dot" />План на сегодня закрыт</span>
-          </div>
-          <div>
-            <div class="fr-hero">{{ phraseOfDay.fr }}</div>
-            <p class="hero-sub" style="margin-top: 8px">{{ phraseOfDay.ru }}</p>
-          </div>
-          <div v-if="speechSupported" class="hero-actions">
-            <button class="btn btn-audio" type="button" @click="speakFrench(phraseOfDay.fr)">
-              <Volume2 :size="15" /> Послушать
-            </button>
-          </div>
-        </section>
-
-        <!-- Secondary Lesson Folio -->
-        <section v-if="daily.totalPending > 0 && recommendedLesson && recProg" class="folio folio-pad stack" style="gap: 12px">
-          <div class="meta-line">
-            <span class="status-label" :class="{ 'is-cobalt': recProg.inProgress }">
-              <span class="status-dot" />
-              {{
-                recProg.inProgress
-                  ? `Продолжить · шаг ${recProg.stepIdx + 1} из ${recProg.totalSteps}`
-                  : `Следующий урок · №${recommendedLesson.sort_order}`
-              }}
-            </span>
-            <span v-if="recSkill">{{ recSkill.short_title || recSkill.title }}</span>
-          </div>
-          <div class="row-between" style="align-items: flex-start; flex-wrap: wrap">
-            <div style="flex: 1; min-width: 210px">
-              <div style="font-weight: 640; font-size: 1.02rem; line-height: 1.3">{{ recommendedLesson.title }}</div>
-              <div class="hero-sub" style="margin-top: 4px; font-size: 0.88rem">
-                {{ recommendedLesson.subtitle }} · ~{{ recommendedLesson.duration_min }} мин
-              </div>
-            </div>
-            <div style="display: flex; align-items: center; gap: 6px">
-              <button
-                v-if="recProg.inProgress"
-                class="btn btn-ghost btn-sm"
-                type="button"
-                @click="startLesson(recommendedLesson.id, { restart: true })"
-              >
-                Сначала
-              </button>
-              <button class="btn btn-sm" type="button" @click="startLesson(recommendedLesson.id)">
-                {{ recProg.inProgress ? 'Продолжить' : 'Открыть урок' }}
-              </button>
-            </div>
-          </div>
-          <div v-if="recProg.inProgress" class="progress-strip">
-            <div class="progress-strip-fill" :style="{ width: `${recProg.pct}%` }" />
-          </div>
-        </section>
+        <template v-else>
+          <h1 class="display-title">На сегодня всё закрыто</h1>
+          <p class="muted" style="margin: 0; max-width: 48ch">
+            Все карточки повторены, активных уроков нет. Можно заглянуть в «Путь» или повторить сложные фразы в чате.
+          </p>
+        </template>
       </div>
 
-      <!-- Side Column -->
-      <div class="today-side">
-        <section v-if="pendingDebrief" class="folio folio-pad stack" style="gap: 10px">
-          <div class="row-between">
-            <span class="status-label is-ochre"><span class="status-dot" />Ждёт разбора у тутора</span>
-            <button v-if="snap.mode === 'local'" class="btn btn-sm" type="button" @click="copyLocalDebrief">
-              Скопировать
-            </button>
-          </div>
-          <div style="font-weight: 630">«{{ pendingDebrief.title }}»</div>
-          <p class="hero-sub" style="font-size: 0.88rem">
+      <!-- Right Editorial Margin: Tutor Dispatch OR Phrase du jour -->
+      <aside class="broadsheet-margin">
+        <div v-if="pendingDebrief" class="editorial-note">
+          <span class="ed-tag is-ochre">Ждёт разбора у тутора</span>
+          <div class="section-heading">«{{ pendingDebrief.title }}»</div>
+          <p class="muted" style="margin: 0; font-size: 0.9rem">
             <template v-if="snap.mode === 'cloud'">
-              Напиши в чате <strong>«обсудим урок»</strong> — тутор сам увидит твои попытки{{
-                openQuestions.length ? ` и ${openQuestions.length} открытых вопроса` : ''
+              Напиши в чате <strong>«обсудим урок»</strong> — тутор сам заберёт попытки{{
+                openQuestions.length ? ` и ${openQuestions.length} вопроса` : ''
               }}.
             </template>
             <template v-else>Скопируй сводку и вставь в чат с тутором.</template>
           </p>
-        </section>
+          <div v-if="snap.mode === 'local'">
+            <button class="btn btn-sm" type="button" @click="copyLocalDebrief">Скопировать отчёт</button>
+          </div>
+        </div>
 
-        <section v-else-if="latestDebriefed" class="folio folio-pad stack" style="gap: 8px">
+        <div v-else-if="latestDebriefed" class="editorial-note is-sage">
           <div class="row-between">
-            <span class="status-label is-sage"><span class="status-dot" />Последний разбор</span>
+            <span class="ed-tag is-sage">Последний разбор</span>
             <span class="subtle" style="font-size: 0.78rem">{{ formatDateShort(latestDebriefed.debriefed_at) }}</span>
           </div>
-          <div style="font-weight: 630">{{ latestDebriefed.title }}</div>
-          <p class="hero-sub" style="font-size: 0.88rem; white-space: pre-line">
+          <div class="section-heading">{{ latestDebriefed.title }}</div>
+          <p class="muted" style="margin: 0; font-size: 0.88rem; white-space: pre-line">
             {{ latestDebriefed.debrief_md || 'Прогресс и карточки обновлены.' }}
           </p>
-        </section>
+        </div>
 
-        <section v-else-if="openQuestions.length" class="folio folio-pad stack" style="gap: 8px">
-          <span class="status-label is-cobalt"><span class="status-dot" />Вопросы тутору · {{ openQuestions.length }}</span>
-          <div v-for="q in openQuestions.slice(0, 3)" :key="q.id" class="well" style="font-size: 0.86rem">
-            {{ q.text }}
+        <div v-else class="stack" style="gap: 12px">
+          <span class="subtle" style="font-size: 0.82rem">Phrase du jour</span>
+          <div class="fr-epigraph">«{{ phraseOfDay.fr }}»</div>
+          <p class="muted" style="margin: 0; font-size: 0.9rem">{{ phraseOfDay.ru }}</p>
+          <div v-if="speechSupported">
+            <button class="text-action is-accent" type="button" @click="speakFrench(phraseOfDay.fr)">
+              <Volume2 :size="15" /> Послушать фразу
+            </button>
           </div>
-        </section>
+        </div>
 
-        <section v-else class="folio folio-pad stack" style="gap: 8px">
+        <div v-if="openQuestions.length" class="well stack" style="gap: 6px">
+          <span class="ed-tag is-accent">Открытые вопросы тутору ({{ openQuestions.length }})</span>
+          <div v-for="q in openQuestions.slice(0, 2)" :key="q.id" style="font-size: 0.86rem">{{ q.text }}</div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- LOWER BROADSHEET BAND -->
+    <section class="broadsheet-lower">
+      <!-- Next / Active Lesson -->
+      <div class="broadsheet-lower-main stack" style="gap: 14px">
+        <template v-if="recommendedLesson && recProg">
+          <div class="meta-line">
+            <span class="ed-tag" :class="{ 'is-accent': recProg.inProgress }">
+              {{
+                recProg.inProgress
+                  ? `Продолжить · шаг ${recProg.stepIdx + 1} из ${recProg.totalSteps}`
+                  : `Следующий урок · №${pad2(recommendedLesson.sort_order)}`
+              }}
+            </span>
+            <span v-if="recSkill">{{ recSkill.short_title || recSkill.title }}</span>
+            <span>~{{ recommendedLesson.duration_min }} мин · {{ recommendedLesson.body?.steps?.length || 0 }} шагов</span>
+          </div>
+
+          <h2 class="display-h2">{{ recommendedLesson.title }}</h2>
+          <p class="muted" style="margin: 0; max-width: 54ch">{{ recommendedLesson.subtitle }}</p>
+
+          <div v-if="recProg.inProgress" class="rule-bar" style="max-width: 420px">
+            <div class="rule-bar-fill" :style="{ width: `${recProg.pct}%` }" />
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 4px">
+            <button class="btn" type="button" @click="startLesson(recommendedLesson.id)">
+              {{ recProg.inProgress ? 'Продолжить урок' : 'Открыть урок' }}
+            </button>
+            <button
+              v-if="recProg.inProgress"
+              class="text-action"
+              type="button"
+              @click="startLesson(recommendedLesson.id, { restart: true })"
+            >
+              Начать заново
+            </button>
+            <button class="text-action" type="button" @click="setTab('path')">
+              Все уроки ({{ snap.lessons.length }})
+            </button>
+          </div>
+        </template>
+      </div>
+
+      <!-- Week Rhythm + A1 Track Summary -->
+      <div class="broadsheet-lower-side stack" style="gap: 22px">
+        <div class="stack" style="gap: 10px">
           <div class="row-between">
-            <span class="section-title">Трек A1</span>
-            <span class="subtle" style="font-size: 0.84rem">{{ a1Pct }}% до цели</span>
-          </div>
-          <div class="progress-strip">
-            <div class="progress-strip-fill" :style="{ width: `${a1Pct}%` }" />
-          </div>
-          <p class="hero-sub" style="font-size: 0.86rem">
-            После урока пиши в чате «обсудим урок» — тутор разберёт ошибки, свободные фразы и откроет следующую тему.
-          </p>
-        </section>
-
-        <section class="folio folio-pad stack" style="gap: 10px">
-          <div class="row-between">
-            <span class="section-title">Ритм недели</span>
+            <span class="section-heading">Ритм недели</span>
             <span class="subtle" style="font-size: 0.82rem">Сегодня: {{ daily.reviewedToday }}</span>
           </div>
-          <div class="week-dots">
-            <div v-for="d in week" :key="d.label" class="day-col">
+          <div class="week-ledger">
+            <div v-for="d in week" :key="d.label" class="week-cell">
               <span
-                class="day-dot"
+                class="week-mark"
                 :class="{ 'is-active': d.active, 'is-today': d.isToday }"
                 :title="`${d.count} действий`"
               />
               <span>{{ d.label }}</span>
             </div>
           </div>
-        </section>
+        </div>
+
+        <div class="stack" style="gap: 8px">
+          <div class="row-between">
+            <span class="section-heading">Трек A1</span>
+            <span class="subtle" style="font-size: 0.86rem">{{ a1Pct }}% до цели</span>
+          </div>
+          <div class="rule-bar">
+            <div class="rule-bar-fill" :style="{ width: `${a1Pct}%` }" />
+          </div>
+          <p class="subtle" style="margin: 0; font-size: 0.84rem">
+            После прохождения урока напиши в чате «обсудим урок» — тутор разберёт ошибки, свободные фразы и обновит карту.
+          </p>
+        </div>
       </div>
-    </div>
+    </section>
   </template>
 </template>

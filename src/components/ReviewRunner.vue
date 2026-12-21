@@ -220,16 +220,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
     <!-- Session Complete -->
     <template v-if="!currentCard">
       <div class="focus-body" style="justify-content: center">
-        <section class="folio folio-pad stack" style="text-align: center; padding: 28px 24px">
-          <p class="page-meta">Сессия завершена</p>
-          <h2 class="page-title">
+        <section class="shadowing-plate" style="text-align: center; padding: 32px 12px">
+          <p class="meta-line" style="margin: 0; justify-content: center">Сессия завершена</p>
+          <h2 class="display-h2">
             Сегодня: {{ pluralCards(dailyStats?.reviewedToday || doneCount) }}, удержание {{ retentionPct }}%
           </h2>
-          <p class="hero-sub">Завтра ждут {{ pluralCards(tomorrowCount) }}.</p>
-          <div class="well stack" style="gap: 6px; margin-top: 8px">
-            <div class="subtle" style="font-size: 0.78rem">Фраза дня</div>
-            <div class="fr" style="font-size: 1.25rem; font-weight: 600">{{ phraseOfDay.fr }}</div>
-            <div class="muted" style="font-size: 0.86rem">{{ phraseOfDay.ru }}</div>
+          <p class="muted" style="margin: 0">Завтра ждут {{ pluralCards(tomorrowCount) }}.</p>
+          <div class="stack" style="gap: 8px; margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--rule)">
+            <div class="subtle" style="font-size: 0.78rem">Phrase du jour</div>
+            <div class="fr-epigraph">«{{ phraseOfDay.fr }}»</div>
+            <div class="muted" style="font-size: 0.88rem">{{ phraseOfDay.ru }}</div>
             <div v-if="speechSupported" style="margin-top: 4px">
               <button class="btn btn-audio btn-sm" type="button" @click="speakFrench(phraseOfDay.fr)">
                 <Volume2 :size="14" /> Послушать

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
-import { Clock, GitBranch, Layers, Moon, Sun } from 'lucide-vue-next';
 import type { TabId } from './types';
 import { useTutorStore } from './composables/useTutorStore';
 import AuthView from './components/AuthView.vue';
@@ -21,6 +20,7 @@ const {
   boot,
   setTab,
   toggleTheme,
+  openSettings,
   triggerToastAction,
 } = useTutorStore();
 
@@ -28,26 +28,20 @@ onMounted(() => {
   boot();
 });
 
-const navItems: Array<{ id: TabId; label: string; icon: typeof Clock }> = [
-  { id: 'today', label: 'Сегодня', icon: Clock },
-  { id: 'cards', label: 'Карточки', icon: Layers },
-  { id: 'path', label: 'Путь', icon: GitBranch },
+const navItems: Array<{ id: TabId; label: string }> = [
+  { id: 'today', label: 'Сегодня' },
+  { id: 'cards', label: 'Карточки' },
+  { id: 'path', label: 'Путь' },
 ];
 
-const syncMeta = computed(() => {
-  if (!snap.value) return { cls: 'is-local', label: 'Загрузка…' };
-  if (snap.value.mode === 'local') return { cls: 'is-local', label: 'Локально (IndexedDB)' };
-  if (snap.value.syncState === 'syncing') return { cls: 'is-syncing', label: 'Синхронизация…' };
+const syncLabel = computed(() => {
+  if (!snap.value) return '';
+  if (snap.value.mode === 'local') return 'локально';
+  if (snap.value.syncState === 'syncing') return 'синхронизация…';
   if (snap.value.syncState === 'offline') {
-    return {
-      cls: 'is-offline',
-      label: `Офлайн${snap.value.pendingOutbox ? ` · ${snap.value.pendingOutbox}` : ''}`,
-    };
+    return `офлайн${snap.value.pendingOutbox ? ` · ${snap.value.pendingOutbox}` : ''}`;
   }
-  return {
-    cls: '',
-    label: snap.value.pendingOutbox ? `Очередь: ${snap.value.pendingOutbox}` : 'Синхронизировано',
-  };
+  return snap.value.pendingOutbox ? `в очереди: ${snap.value.pendingOutbox}` : 'синхронизировано';
 });
 </script>
 
@@ -64,55 +58,35 @@ const syncMeta = computed(() => {
 
     <ReviewRunner v-else-if="reviewActive" />
 
-    <div v-else class="shell">
-      <aside class="sidebar">
-        <div>
-          <div class="wordmark">
-            <span class="wordmark-fr">Français</span>
-            <span class="sync-dot" :class="syncMeta.cls" :title="syncMeta.label" />
-          </div>
-          <nav class="sidebar-nav" aria-label="Разделы">
-            <button
-              v-for="item in navItems"
-              :key="item.id"
-              class="nav-item"
-              :class="{ 'is-active': tab === item.id }"
-              type="button"
-              @click="setTab(item.id)"
-            >
-              <component :is="item.icon" :size="19" :stroke-width="1.8" />
-              <span>{{ item.label }}</span>
-            </button>
-          </nav>
+    <div v-else class="page-sheet">
+      <header class="masthead">
+        <div class="masthead-brand">
+          <button class="wordmark-fr" type="button" @click="setTab('today')">Français</button>
+          <span class="masthead-sync">{{ syncLabel }}</span>
         </div>
 
-        <div class="stack" style="gap: 6px">
-          <div class="subtle" style="font-size: 0.78rem; padding: 0 10px">{{ syncMeta.label }}</div>
+        <nav class="masthead-nav" aria-label="Разделы">
           <button
-            class="btn btn-ghost btn-sm"
+            v-for="item in navItems"
+            :key="item.id"
+            class="masthead-link"
+            :class="{ 'is-active': tab === item.id }"
             type="button"
-            style="justify-content: flex-start"
-            @click="toggleTheme"
+            @click="setTab(item.id)"
           >
-            <Sun v-if="theme === 'dark'" :size="15" />
-            <Moon v-else :size="15" />
-            <span>Тема: {{ theme === 'dark' ? 'Тёмная' : 'Светлая' }}</span>
+            {{ item.label }}
           </button>
+        </nav>
+
+        <div class="masthead-utils">
+          <button class="text-action" type="button" @click="toggleTheme">
+            {{ theme === 'dark' ? 'Светлая' : 'Тёмная' }}
+          </button>
+          <button class="text-action" type="button" @click="openSettings">Настройки</button>
         </div>
-      </aside>
+      </header>
 
-      <main class="main-col" :class="{ 'is-wide': tab === 'path' }">
-        <header class="mobile-header">
-          <div class="wordmark">
-            <span class="wordmark-fr">Français</span>
-            <span class="sync-dot" :class="syncMeta.cls" :title="syncMeta.label" />
-          </div>
-          <button class="icon-btn" type="button" aria-label="Переключить тему" @click="toggleTheme">
-            <Sun v-if="theme === 'dark'" :size="16" />
-            <Moon v-else :size="16" />
-          </button>
-        </header>
-
+      <main class="page-body">
         <TodayView v-if="tab === 'today'" />
         <CardsView v-else-if="tab === 'cards'" />
         <PathView v-else />
@@ -122,13 +96,12 @@ const syncMeta = computed(() => {
         <button
           v-for="item in navItems"
           :key="item.id"
-          class="nav-item"
+          class="bottom-nav-item"
           :class="{ 'is-active': tab === item.id }"
           type="button"
           @click="setTab(item.id)"
         >
-          <component :is="item.icon" :size="20" :stroke-width="1.8" />
-          <span>{{ item.label }}</span>
+          {{ item.label }}
         </button>
       </nav>
     </div>

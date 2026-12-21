@@ -526,9 +526,9 @@ const needsCheckButton = computed(() => {
       <!-- LESSON SUMMARY -->
       <div v-if="isSummary" class="stack">
         <div>
-          <p class="page-meta">Урок пройден</p>
-          <h2 class="page-title" style="margin-top: 2px">{{ lesson.title }}</h2>
-          <p class="hero-sub" style="margin-top: 8px">
+          <p class="meta-line" style="margin: 0 0 6px">Урок пройден</p>
+          <h2 class="display-h2">{{ lesson.title }}</h2>
+          <p class="muted" style="margin-top: 8px">
             <template v-if="snap?.mode === 'cloud'">
               Все попытки, свободные фразы и вопросы сохранены в базе. Напиши тутору в чате
               <strong>«обсудим урок»</strong>.
@@ -537,16 +537,16 @@ const needsCheckButton = computed(() => {
           </p>
         </div>
 
-        <section v-if="lesson.body?.suggestedCards?.length" class="folio">
-          <div class="route-pane-head">
+        <section v-if="lesson.body?.suggestedCards?.length" class="stack" style="gap: 0">
+          <div class="catalogue-head">
             <strong style="font-size: 0.95rem">Карточки из урока ({{ lesson.body.suggestedCards.length }})</strong>
             <button class="btn btn-sm" type="button" @click="addSelectedSuggestedCards">Добавить выбранные</button>
           </div>
-          <div class="ledger-list">
+          <div class="catalogue-list">
             <label
               v-for="(c, idx) in lesson.body.suggestedCards"
               :key="idx"
-              class="ledger-row"
+              class="catalogue-entry catalogue-row"
               style="cursor: pointer"
             >
               <div>
@@ -556,14 +556,14 @@ const needsCheckButton = computed(() => {
               <input
                 type="checkbox"
                 :checked="summarySelected.has(idx)"
-                style="width: 19px; height: 19px; accent-color: var(--cobalt)"
+                style="width: 18px; height: 18px; accent-color: var(--vermilion)"
                 @change="toggleSuggestedCard(idx)"
               />
             </label>
           </div>
         </section>
 
-        <section v-if="lessonQuestions.length" class="folio folio-pad stack" style="gap: 8px">
+        <section v-if="lessonQuestions.length" class="stack" style="gap: 8px">
           <strong>Сохранённые вопросы тутору ({{ lessonQuestions.length }})</strong>
           <div v-for="q in lessonQuestions" :key="q.id" class="well" style="font-size: 0.88rem">{{ q.text }}</div>
         </section>
@@ -571,8 +571,8 @@ const needsCheckButton = computed(() => {
 
       <!-- THEORY STEP -->
       <div v-else-if="step?.kind === 'theory'" class="stack">
-        <p class="page-meta">Теория</p>
-        <h2 class="hero-title">{{ step.title }}</h2>
+        <p class="meta-line" style="margin: 0">Теория</p>
+        <h2 class="display-h2">{{ step.title }}</h2>
         <p class="muted" style="margin: 0; font-size: 0.96rem; line-height: 1.55">{{ step.body }}</p>
         <div class="theory-list">
           <div v-for="(ex, i) in step.examples" :key="i" class="theory-item">
@@ -617,31 +617,29 @@ const needsCheckButton = computed(() => {
           </button>
         </div>
 
-        <div class="folio">
-          <div class="ledger-list">
-            <div
-              v-for="(sen, idx) in step.sentences"
-              :key="idx"
-              class="story-line"
-              :class="{ 'is-playing': playingStoryIdx === idx }"
-              @click="toggleLine(idx)"
-            >
-              <div class="row-between" style="align-items: flex-start">
-                <div class="fr-dialogue" style="flex: 1">{{ sen.fr }}</div>
-                <button
-                  v-if="speechSupported"
-                  class="icon-btn"
-                  type="button"
-                  style="width: 30px; height: 30px; flex-shrink: 0"
-                  aria-label="Озвучить фразу"
-                  @click.stop="playStorySentence(idx, sen.fr)"
-                >
-                  <Volume2 :size="14" />
-                </button>
-              </div>
-              <div v-if="revealedLines.has(idx)" class="story-ru">{{ sen.ru }}</div>
-              <div v-else class="subtle" style="font-size: 0.74rem; margin-top: 3px">Тап — перевод</div>
+        <div class="story-frame">
+          <div
+            v-for="(sen, idx) in step.sentences"
+            :key="idx"
+            class="story-line"
+            :class="{ 'is-playing': playingStoryIdx === idx }"
+            @click="toggleLine(idx)"
+          >
+            <div class="row-between" style="align-items: flex-start">
+              <div class="fr-dialogue" style="flex: 1">{{ sen.fr }}</div>
+              <button
+                v-if="speechSupported"
+                class="icon-btn"
+                type="button"
+                style="width: 30px; height: 30px; flex-shrink: 0"
+                aria-label="Озвучить фразу"
+                @click.stop="playStorySentence(idx, sen.fr)"
+              >
+                <Volume2 :size="14" />
+              </button>
             </div>
+            <div v-if="revealedLines.has(idx)" class="story-ru">{{ sen.ru }}</div>
+            <div v-else class="subtle" style="font-size: 0.74rem; margin-top: 3px">Тап — перевод</div>
           </div>
         </div>
 
@@ -670,10 +668,10 @@ const needsCheckButton = computed(() => {
 
       <!-- SHADOWING STEP (Phonological loop + optional self-recording) -->
       <div v-else-if="step?.kind === 'shadowing'" class="stack">
-        <p class="page-meta">Вслух · Shadowing</p>
-        <div style="font-size: 1.02rem; font-weight: 640">{{ step.prompt }}</div>
+        <p class="meta-line" style="margin: 0">Вслух · Shadowing</p>
+        <div style="font-size: 1rem; font-weight: 600">{{ step.prompt }}</div>
 
-        <div class="folio folio-pad stack" style="gap: 12px">
+        <div class="shadowing-plate">
           <div class="fr-hero" style="font-size: 1.55rem">{{ step.phrase }}</div>
           <div v-if="step.phonetic" class="subtle" style="font-family: var(--font-mono); font-size: 0.86rem">
             {{ step.phonetic }}
@@ -736,10 +734,12 @@ const needsCheckButton = computed(() => {
 
       <!-- INTERACTIVE EXERCISE STEPS -->
       <div v-else-if="step" class="stack">
-        <p v-if="'interleaved' in step && step.interleaved" class="page-meta">
-          <span class="status-label is-cobalt"><span class="status-dot" />Перемешивание тем</span>
+        <p v-if="'interleaved' in step && step.interleaved" class="meta-line" style="margin: 0">
+          <span class="ed-tag is-accent">Перемешивание тем</span>
         </p>
-        <p v-else-if="step.kind === 'free_write'" class="page-meta">Свободный ответ · для разбора с тутором</p>
+        <p v-else-if="step.kind === 'free_write'" class="meta-line" style="margin: 0">
+          <span class="ed-tag is-accent">Свободный ответ · для разбора с тутором</span>
+        </p>
 
         <div style="font-size: 1.02rem; font-weight: 640">{{ step.prompt }}</div>
 

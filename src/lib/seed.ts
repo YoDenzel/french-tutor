@@ -386,7 +386,7 @@ export const SEED_LESSONS: Lesson[] = [
     sort_order: 1,
     branch_id: 'A1',
     subskill_id: 'a1-reading',
-    title: 'Немые концовки, глагольное -ent и au / eau',
+    title: 'Немые концовки, глагольное ‑ent и au / eau',
     subtitle: 'Закрываем главные ловушки чтения из диагностики',
     duration_min: 9,
     status: 'recommended',

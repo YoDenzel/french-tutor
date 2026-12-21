@@ -1,4 +1,4 @@
-const CACHE_NAME = 'francais-tutor-v3-vue-1';
+const CACHE_NAME = 'francais-tutor-v3-cahier-1';
 const SHELL_ASSETS = [
   './',
   './index.html',

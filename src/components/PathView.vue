@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
-import { Settings } from 'lucide-vue-next';
 import type { BranchCode, Lesson, Skill } from '../types';
 import { LEVEL_WORDS } from '../lib/seed';
 import { formatDateShort, pluralLessons, useTutorStore } from '../composables/useTutorStore';
@@ -16,11 +15,12 @@ const {
   getLessonProgress,
   getLessonStatusMeta,
   startLesson,
-  openSettings,
 } = useTutorStore();
 
 const mobileSkillOpen = ref(true);
 const openDebriefs = reactive<Record<string, boolean>>({});
+
+const romans = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 const branchesMeta: Array<{ code: BranchCode; label: string }> = [
   { code: 'A1', label: 'База' },
@@ -37,10 +37,7 @@ const skillsByBranch = computed(() => {
 });
 
 const branchSkills = computed(() => skillsByBranch.value[selectedBranch.value] || []);
-
-const activeSkill = computed(() => {
-  return branchSkills.value.find(s => s.id === selectedSkillId.value) || branchSkills.value[0] || null;
-});
+const activeSkill = computed(() => branchSkills.value.find(s => s.id === selectedSkillId.value) || branchSkills.value[0] || null);
 
 const lessonsBySkill = computed(() => {
   const map = new Map<string, Lesson[]>();
@@ -86,16 +83,6 @@ function skillRowMeta(s: Skill): string {
   return parts.join(' · ');
 }
 
-function skillNodeClass(s: Skill): string {
-  const isSelected = s.id === activeSkill.value?.id;
-  const sLessons = lessonsBySkill.value.get(s.id) || [];
-  const hasFocus = sLessons.some(l => l.status === 'recommended' || l.status === 'active' || getLessonProgress(l).inProgress);
-  if (s.level >= s.target) return 'is-mastered';
-  if (hasFocus || isSelected) return 'is-focus';
-  if (s.level > 0) return 'is-started';
-  return '';
-}
-
 function skillMeterEmphasis(s: Skill): '' | 'is-focus' | 'is-mastered' {
   const isSelected = s.id === activeSkill.value?.id;
   const sLessons = lessonsBySkill.value.get(s.id) || [];
@@ -104,98 +91,107 @@ function skillMeterEmphasis(s: Skill): '' | 'is-focus' | 'is-mastered' {
   if (hasFocus || isSelected) return 'is-focus';
   return '';
 }
+
+function statusTagClass(l: Lesson): string {
+  const cls = getLessonStatusMeta(l).cls;
+  if (cls === 'is-cobalt') return 'is-accent';
+  if (cls === 'is-sage') return 'is-sage';
+  if (cls === 'is-ochre') return 'is-ochre';
+  return '';
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
 </script>
 
 <template>
   <template v-if="snap">
-    <div class="page-head">
-      <div>
-        <p class="page-meta">
-          {{ selectedBranch }} · {{ branchPct(selectedBranch) }}% до цели · закрыто {{ activeBranchClosed }} из
-          {{ branchSkills.length }}
-        </p>
-        <h1 class="page-title">Путь</h1>
+    <!-- Chapter Masthead -->
+    <div class="stack" style="gap: 18px">
+      <div class="path-header">
+        <div>
+          <p class="meta-line" style="margin: 0 0 6px">
+            <span>Sommaire</span>
+            <span>·</span>
+            <span>{{ selectedBranch }} — {{ branchPct(selectedBranch) }}% до цели</span>
+            <span>·</span>
+            <span>закрыто {{ activeBranchClosed }} из {{ branchSkills.length }}</span>
+          </p>
+          <h1 class="display-title">Путь</h1>
+        </div>
+        <span class="subtle" style="font-size: 0.84rem">цель уровня: 4 из 5</span>
       </div>
-      <button class="btn btn-sm" type="button" @click="openSettings">
-        <Settings :size="15" /> Настройки
-      </button>
+
+      <!-- Editorial Chapter Tabs -->
+      <div class="chapter-tabs" role="tablist" aria-label="Уровни CEFR">
+        <button
+          v-for="b in branchesMeta"
+          :key="b.code"
+          class="chapter-tab"
+          :class="{ 'is-active': selectedBranch === b.code }"
+          type="button"
+          role="tab"
+          :aria-selected="selectedBranch === b.code"
+          @click="pickBranch(b.code)"
+        >
+          <div class="chapter-tab-top">
+            <span class="chapter-code">{{ b.code }}</span>
+            <span class="chapter-pct">{{ branchPct(b.code) }}%</span>
+          </div>
+          <span class="chapter-label">{{ b.label }}</span>
+        </button>
+      </div>
     </div>
 
-    <!-- 3-Stage CEFR Architectural Rail -->
-    <div class="cefr-rail" role="tablist" aria-label="Уровни CEFR">
-      <button
-        v-for="b in branchesMeta"
-        :key="b.code"
-        class="cefr-tab"
-        :class="{ 'is-active': selectedBranch === b.code }"
-        type="button"
-        role="tab"
-        :aria-selected="selectedBranch === b.code"
-        @click="pickBranch(b.code)"
-      >
-        <div class="cefr-tab-top">
-          <span class="cefr-code">{{ b.code }}</span>
-          <span class="cefr-stat">{{ branchPct(b.code) }}%</span>
-        </div>
-        <span class="cefr-name">{{ b.label }}</span>
-        <span class="cefr-bar"><span class="cefr-bar-fill" :style="{ width: `${branchPct(b.code)}%` }" /></span>
-      </button>
-    </div>
-
-    <!-- Master-Detail Curriculum Workbench -->
-    <div class="path-workbench">
-      <section class="route-pane">
-        <div class="route-pane-head">
-          <h2 class="section-title">Навыки {{ selectedBranch }}</h2>
-          <span class="subtle" style="font-size: 0.82rem">цель: уровень 4</span>
-        </div>
-        <div class="route-list">
-          <div
-            v-for="s in branchSkills"
-            :key="s.id"
-            class="route-entry"
-            :class="{ 'is-selected': s.id === activeSkill?.id }"
+    <!-- Book Table of Contents Spread -->
+    <div class="sommaire-spread">
+      <section class="sommaire-index" aria-label="Разделы уровня">
+        <div
+          v-for="(s, idx) in branchSkills"
+          :key="s.id"
+          class="sommaire-entry"
+          :class="{ 'is-selected': s.id === activeSkill?.id }"
+        >
+          <button
+            class="sommaire-row"
+            type="button"
+            :aria-expanded="s.id === activeSkill?.id && mobileSkillOpen"
+            @click="pickSkill(s.id)"
           >
-            <button
-              class="route-row"
-              type="button"
-              :aria-expanded="s.id === activeSkill?.id && mobileSkillOpen"
-              @click="pickSkill(s.id)"
-            >
-              <span class="route-node" :class="skillNodeClass(s)" />
-              <div style="min-width: 0; flex: 1">
-                <div class="route-row-title">{{ s.title }}</div>
-                <div class="route-row-meta">{{ skillRowMeta(s) }}</div>
-              </div>
-              <MasteryMeter :level="s.level" :target="s.target" size="sm" :emphasis="skillMeterEmphasis(s)" />
-            </button>
-            <div v-if="s.id === activeSkill?.id && mobileSkillOpen" class="inspector-mobile">
-              <SkillInspector :skill="s" :lessons="lessonsBySkill.get(s.id) || []" :inline-mobile="true" />
+            <span class="roman-num">{{ romans[idx] || idx + 1 }}</span>
+            <div style="min-width: 0">
+              <div class="sommaire-title">{{ s.title }}</div>
+              <div class="sommaire-meta">{{ skillRowMeta(s) }}</div>
             </div>
+            <MasteryMeter :level="s.level" :target="s.target" size="sm" :emphasis="skillMeterEmphasis(s)" />
+          </button>
+
+          <div v-if="s.id === activeSkill?.id && mobileSkillOpen" class="chapter-folio-mobile">
+            <SkillInspector :skill="s" :lessons="lessonsBySkill.get(s.id) || []" :inline-mobile="true" />
           </div>
         </div>
       </section>
 
-      <aside v-if="activeSkill" class="folio folio-pad inspector-desktop">
+      <aside v-if="activeSkill" class="chapter-folio-desktop">
         <SkillInspector :skill="activeSkill" :lessons="lessonsBySkill.get(activeSkill.id) || []" />
       </aside>
     </div>
 
-    <!-- All Lessons & Debrief Ledger -->
-    <section class="folio">
-      <div class="route-pane-head">
-        <h2 class="section-title">Все уроки и разборы</h2>
-        <span class="subtle" style="font-size: 0.82rem">{{ pluralLessons(snap.lessons.length) }}</span>
+    <!-- All Lessons & Debrief Catalogue -->
+    <section>
+      <div class="catalogue-head">
+        <h2 class="section-heading">Все уроки и разборы</h2>
+        <span class="subtle" style="font-size: 0.84rem">{{ pluralLessons(snap.lessons.length) }}</span>
       </div>
-      <div class="ledger-list">
-        <div v-for="l in snap.lessons" :key="l.id" class="ledger-group">
-          <div class="ledger-row" style="border-top: 0">
+      <div class="catalogue-list">
+        <div v-for="l in snap.lessons" :key="l.id" class="catalogue-entry">
+          <div class="catalogue-row">
+            <span class="catalogue-num">{{ pad2(l.sort_order) }}</span>
             <div style="min-width: 0; flex: 1">
-              <div style="font-weight: 620; font-size: 0.95rem">{{ l.sort_order }}. {{ l.title }}</div>
-              <div class="meta-line" style="margin-top: 3px">
-                <span class="status-label" :class="getLessonStatusMeta(l).cls">
-                  <span class="status-dot" />{{ getLessonStatusMeta(l).label }}
-                </span>
+              <div style="font-weight: 600; font-size: 0.96rem">{{ l.title }}</div>
+              <div class="meta-line" style="margin-top: 2px">
+                <span class="ed-tag" :class="statusTagClass(l)">{{ getLessonStatusMeta(l).label }}</span>
                 <span v-if="skillById.get(l.subskill_id)">
                   {{ skillById.get(l.subskill_id)!.short_title || skillById.get(l.subskill_id)!.title }}
                 </span>
@@ -209,7 +205,7 @@ function skillMeterEmphasis(s: Skill): '' | 'is-focus' | 'is-mastered' {
                 type="button"
                 @click="openDebriefs[l.id] = !openDebriefs[l.id]"
               >
-                {{ openDebriefs[l.id] ? 'Скрыть разбор' : 'Разбор' }}
+                {{ openDebriefs[l.id] ? 'Скрыть' : 'Разбор' }}
               </button>
               <button
                 v-if="getLessonProgress(l).inProgress"
@@ -224,7 +220,7 @@ function skillMeterEmphasis(s: Skill): '' | 'is-focus' | 'is-mastered' {
               </button>
             </div>
           </div>
-          <div v-if="l.debrief_md && openDebriefs[l.id]" class="ledger-expand-row">
+          <div v-if="l.debrief_md && openDebriefs[l.id]" class="catalogue-expand">
             <div class="debrief-note">{{ l.debrief_md }}</div>
           </div>
         </div>
@@ -232,23 +228,23 @@ function skillMeterEmphasis(s: Skill): '' | 'is-focus' | 'is-mastered' {
     </section>
 
     <!-- Answered Tutor Q&A -->
-    <section v-if="answeredQs.length" class="folio">
-      <div class="route-pane-head">
-        <h2 class="section-title">Ответы тутора</h2>
-        <span class="subtle" style="font-size: 0.82rem">{{ answeredQs.length }}</span>
+    <section v-if="answeredQs.length">
+      <div class="catalogue-head">
+        <h2 class="section-heading">Ответы тутора</h2>
+        <span class="subtle" style="font-size: 0.84rem">{{ answeredQs.length }}</span>
       </div>
-      <div class="ledger-list">
+      <div class="catalogue-list">
         <div
           v-for="q in answeredQs"
           :key="q.id"
-          class="ledger-row"
-          style="flex-direction: column; align-items: flex-start; gap: 5px"
+          class="catalogue-entry"
+          style="padding: 15px 4px; display: flex; flex-direction: column; gap: 6px"
         >
-          <div class="row-between" style="width: 100%">
-            <span style="font-weight: 620; font-size: 0.93rem">{{ q.text }}</span>
-            <span class="subtle" style="font-size: 0.78rem">{{ formatDateShort(q.answered_at) }}</span>
+          <div class="row-between">
+            <span style="font-weight: 600; font-size: 0.94rem">{{ q.text }}</span>
+            <span class="subtle" style="font-size: 0.8rem">{{ formatDateShort(q.answered_at) }}</span>
           </div>
-          <div class="muted" style="font-size: 0.88rem; white-space: pre-line">{{ q.answer_md || '' }}</div>
+          <div class="muted" style="font-size: 0.89rem; white-space: pre-line">{{ q.answer_md || '' }}</div>
         </div>
       </div>
     </section>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Plus, Volume2 } from 'lucide-vue-next';
+import { Volume2 } from 'lucide-vue-next';
 import { CONFIG } from '../lib/config';
 import { speakFrench, speechSupported } from '../lib/french';
 import { buildDailyQueue, buildForecast7Days } from '../lib/srs';
@@ -50,44 +50,61 @@ const filteredCards = computed(() => {
 function isCardDue(due: string, state: number): boolean {
   return Number(state) === 0 || new Date(due) <= new Date();
 }
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
 </script>
 
 <template>
   <template v-if="snap && daily">
-    <div class="page-head">
-      <div>
-        <p class="page-meta">FSRS · целевое удержание {{ Math.round(CONFIG.TARGET_RETENTION * 100) }}%</p>
-        <h1 class="page-title">Карточки</h1>
-      </div>
-      <button class="btn btn-sm" type="button" style="white-space: nowrap" @click="openAddCard">
-        <Plus :size="15" /> Карточка
-      </button>
-    </div>
+    <!-- Top Fichier Spread -->
+    <section class="fichier-top">
+      <div class="fichier-lead">
+        <div class="meta-line">
+          <span>Fichier · Anki FSRS</span>
+          <span>·</span>
+          <span>удержание {{ Math.round(CONFIG.TARGET_RETENTION * 100) }}%</span>
+        </div>
 
-    <section class="folio cards-overview">
-      <div class="cards-overview-pane">
-        <div class="stack" style="gap: 6px">
-          <span class="status-label" :class="daily.totalPending ? 'is-cobalt' : 'is-sage'">
-            <span class="status-dot" />{{ daily.totalPending ? 'Очередь на сегодня' : 'Очередь закрыта' }}
+        <div class="lead-metric-row">
+          <span class="display-num" :class="{ 'is-accent': daily.totalPending > 0 }">
+            {{ pad2(daily.totalPending) }}
           </span>
-          <div class="hero-title">
-            {{ daily.totalPending ? `${pluralCards(daily.totalPending)} к повторению` : 'На сегодня всё повторено' }}
-          </div>
-          <div class="hero-sub" style="font-size: 0.88rem">
-            Повторений: {{ daily.dueCount }} · Новых: {{ daily.newCount }} (лимит {{ limits.newPerDay }}/день)
+          <div style="flex: 1; min-width: 190px">
+            <h1 class="display-title">
+              {{
+                daily.totalPending
+                  ? `${pluralCards(daily.totalPending).replace(/^\d+\s+/, '')} в очереди`
+                  : 'Очередь пуста'
+              }}
+            </h1>
           </div>
         </div>
-        <div v-if="daily.totalPending">
-          <button id="start-review-cards" class="btn btn-primary" type="button" @click="startReview">
+
+        <p class="muted" style="margin: 0; font-size: 0.9rem">
+          Повторений: {{ daily.dueCount }} · Новых: {{ daily.newCount }} (лимит {{ limits.newPerDay }}/день) · Всего в
+          колоде: {{ snap.cards.length }}
+        </p>
+
+        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap">
+          <button
+            v-if="daily.totalPending"
+            id="start-review-cards"
+            class="btn btn-primary"
+            type="button"
+            @click="startReview"
+          >
             Начать повторение
           </button>
+          <button class="btn" type="button" @click="openAddCard">+ Новая карточка</button>
         </div>
       </div>
 
-      <div class="cards-overview-pane">
+      <div class="fichier-chart">
         <div class="row-between">
-          <span class="section-title">Прогноз на 7 дней</span>
-          <span class="subtle" style="font-size: 0.82rem">В колоде: {{ snap.cards.length }}</span>
+          <h2 class="section-heading">Прогноз на 7 дней</h2>
+          <span class="subtle" style="font-size: 0.82rem">сегодня и далее</span>
         </div>
         <div class="forecast">
           <div v-for="f in forecast" :key="f.offset" class="forecast-col">
@@ -95,7 +112,7 @@ function isCardDue(due: string, state: number): boolean {
             <div
               class="forecast-bar"
               :class="{ 'is-today': f.offset === 0 }"
-              :style="{ height: `${Math.max(6, Math.round((f.count / maxBar) * 52))}px` }"
+              :style="{ height: `${Math.max(4, Math.round((f.count / maxBar) * 56))}px` }"
             />
             <span class="forecast-label">{{ f.label }}</span>
           </div>
@@ -103,19 +120,20 @@ function isCardDue(due: string, state: number): boolean {
       </div>
     </section>
 
-    <section class="folio">
-      <div class="ledger-head">
+    <!-- Search & Catalogue -->
+    <section class="stack" style="gap: 0">
+      <div class="search-controls">
         <input
           id="card-search"
           v-model="search"
-          class="ui-input"
+          class="search-line-input"
           type="search"
           aria-label="Поиск по карточкам"
           placeholder="Поиск по фразе, переводу или заметке…"
         />
         <div class="filter-strip">
           <button
-            class="filter-chip"
+            class="filter-link"
             :class="{ 'is-active': filterTag === 'all' }"
             type="button"
             @click="filterTag = 'all'"
@@ -125,7 +143,7 @@ function isCardDue(due: string, state: number): boolean {
           <button
             v-for="t in allTags"
             :key="t"
-            class="filter-chip"
+            class="filter-link"
             :class="{ 'is-active': filterTag === t }"
             type="button"
             @click="filterTag = t"
@@ -135,32 +153,34 @@ function isCardDue(due: string, state: number): boolean {
         </div>
       </div>
 
-      <div class="ledger-list">
-        <div v-for="c in filteredCards" :key="c.id" class="ledger-row">
-          <div style="min-width: 0; flex: 1">
-            <div class="card-row-fr">{{ c.front?.primary || c.tts_text }}</div>
-            <div class="card-row-sub">
-              {{ kindNames[c.kind] || c.kind }} · {{ c.reps ? `повторений: ${c.reps}` : 'новая'
-              }}{{ c.back?.primary ? ` · ${c.back.primary}` : '' }}
+      <div class="catalogue-list">
+        <div v-for="c in filteredCards" :key="c.id" class="catalogue-entry">
+          <div class="catalogue-row">
+            <div style="min-width: 0; flex: 1">
+              <div class="card-row-fr">{{ c.front?.primary || c.tts_text }}</div>
+              <div class="card-row-sub">
+                {{ kindNames[c.kind] || c.kind }} · {{ c.reps ? `повторений: ${c.reps}` : 'новая'
+                }}{{ c.back?.primary ? ` · ${c.back.primary}` : '' }}
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 14px; flex-shrink: 0">
+              <span class="ed-tag" :class="{ 'is-accent': isCardDue(c.due, c.state) }">
+                {{ isCardDue(c.due, c.state) ? 'пора' : 'позже' }}
+              </span>
+              <button
+                v-if="c.tts_text && speechSupported"
+                class="icon-btn"
+                type="button"
+                aria-label="Послушать"
+                @click="speakFrench(c.tts_text)"
+              >
+                <Volume2 :size="15" />
+              </button>
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 12px; flex-shrink: 0">
-            <span class="status-label" :class="{ 'is-cobalt': isCardDue(c.due, c.state) }">
-              <span class="status-dot" />{{ isCardDue(c.due, c.state) ? 'пора' : 'позже' }}
-            </span>
-            <button
-              v-if="c.tts_text && speechSupported"
-              class="icon-btn"
-              type="button"
-              aria-label="Послушать"
-              @click="speakFrench(c.tts_text)"
-            >
-              <Volume2 :size="15" />
-            </button>
-          </div>
         </div>
-        <div v-if="!filteredCards.length" class="ledger-row">
-          <span class="muted">Ничего не найдено по текущему фильтру.</span>
+        <div v-if="!filteredCards.length" style="padding: 20px 4px" class="muted">
+          Ничего не найдено по текущему фильтру.
         </div>
       </div>
     </section>

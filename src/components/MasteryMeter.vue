@@ -9,15 +9,10 @@ defineProps<{
 
 <template>
   <span
-    class="meter"
-    :class="[size === 'lg' ? 'meter-lg' : '', emphasis]"
+    class="level-ticks"
+    :class="[size === 'lg' ? 'is-lg' : '', emphasis]"
     :aria-label="`Уровень ${level} из ${target}`"
   >
-    <span
-      v-for="i in 5"
-      :key="i"
-      class="meter-seg"
-      :class="{ 'is-filled': i <= level, 'is-target': i === target }"
-    />
+    <span v-for="i in 5" :key="i" class="tick" :class="{ 'is-filled': i <= level }" />
   </span>
 </template>

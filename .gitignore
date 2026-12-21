@@ -2,3 +2,6 @@
 .vercel
 .env
 *.local.env
+node_modules
+dist
+.taste-skill

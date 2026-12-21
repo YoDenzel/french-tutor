@@ -1,16 +1,35 @@
-// Offline-first persistence layer: IndexedDB local cache + outbox queue + Supabase sync & 6-digit OTP Auth.
-import { CONFIG, isSupabaseConfigured } from './config.js';
-import { SEED_SKILLS, SEED_LESSONS, SEED_CARDS } from './seed.js';
-import { makeCardKey } from './srs.js';
+import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  AppMeta,
+  Attempt,
+  Card,
+  CardKind,
+  Lesson,
+  ReviewRecord,
+  Skill,
+  Snapshot,
+  TutorQuestion,
+  Verdict,
+} from '../types';
+import { CONFIG, isSupabaseConfigured } from './config';
+import { SEED_CARDS, SEED_LESSONS, SEED_SKILLS } from './seed';
+import { makeCardKey, type RatingOutcome } from './srs';
 
 const IDB_NAME = 'francais-tutor-v2-db';
 const IDB_VERSION = 1;
-const STORES = ['skills', 'lessons', 'attempts', 'questions', 'cards', 'reviews', 'outbox', 'meta'];
+const STORES = ['skills', 'lessons', 'attempts', 'questions', 'cards', 'reviews', 'outbox', 'meta'] as const;
 
-function uuid() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
+interface OutboxItem {
+  id: string;
+  table: string;
+  op: 'upsert' | 'update' | 'delete';
+  payload: Record<string, unknown>;
+  conflictTarget: string;
+  created_at: string;
+}
+
+function uuid(): string {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
     const r = (Math.random() * 16) | 0;
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
@@ -18,14 +37,14 @@ function uuid() {
   });
 }
 
-function detectDevice() {
+function detectDevice(): string {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
   if (/iPhone|iPad|iPod/i.test(ua)) return 'ios';
   if (/Android/i.test(ua)) return 'android';
   return 'desktop';
 }
 
-function openIdb() {
+function openIdb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, IDB_VERSION);
     req.onupgradeneeded = () => {
@@ -41,16 +60,16 @@ function openIdb() {
   });
 }
 
-async function idbGetAll(db, storeName) {
+function idbGetAll<T>(db: IDBDatabase, storeName: string): Promise<T[]> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readonly');
     const req = tx.objectStore(storeName).getAll();
-    req.onsuccess = () => resolve(req.result || []);
+    req.onsuccess = () => resolve((req.result as T[]) || []);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function idbPut(db, storeName, record) {
+function idbPut(db: IDBDatabase, storeName: string, record: unknown): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).put(record);
@@ -59,20 +78,18 @@ async function idbPut(db, storeName, record) {
   });
 }
 
-async function idbPutMany(db, storeName, records) {
-  if (!records.length) return;
+function idbPutMany(db: IDBDatabase, storeName: string, records: unknown[]): Promise<void> {
+  if (!records.length) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     const store = tx.objectStore(storeName);
-    for (const r of records) {
-      store.put(r);
-    }
+    for (const r of records) store.put(r);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
 }
 
-async function idbDelete(db, storeName, key) {
+function idbDelete(db: IDBDatabase, storeName: string, key: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).delete(key);
@@ -81,7 +98,7 @@ async function idbDelete(db, storeName, key) {
   });
 }
 
-async function idbClear(db, storeName) {
+function idbClear(db: IDBDatabase, storeName: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).clear();
@@ -90,44 +107,53 @@ async function idbClear(db, storeName) {
   });
 }
 
-class TutorDatabase {
-  constructor() {
-    this.idb = null;
-    this.supabase = null;
-    this.session = null;
-    this.syncState = 'idle'; // idle | syncing | offline | error
-    this.lastSyncAt = null;
-    this.listeners = new Set();
-    this.realtimeChannel = null;
-  }
+export interface AddCardInput {
+  card_key?: string;
+  kind?: CardKind;
+  front: Card['front'];
+  back: Card['back'];
+  tts_text?: string;
+  tags?: string[];
+  subskill_id?: string | null;
+  source?: 'lesson' | 'debrief' | 'manual';
+  source_ref?: string | null;
+}
 
-  onChange(fn) {
+class TutorDatabase {
+  private idb!: IDBDatabase;
+  private supabase: SupabaseClient | null = null;
+  private session: Session | null = null;
+  public syncState: Snapshot['syncState'] = 'idle';
+  public lastSyncAt: string | null = null;
+  private listeners = new Set<() => void>();
+  private realtimeChannel: RealtimeChannel | null = null;
+
+  onChange(fn: () => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
   }
 
-  emit() {
+  emit(): void {
     for (const fn of this.listeners) {
       try {
         fn();
       } catch {
-        // Ignore subscriber errors
+        // ignore listener errors
       }
     }
   }
 
-  get mode() {
+  get mode(): Snapshot['mode'] {
     if (!isSupabaseConfigured()) return 'local';
     return this.session ? 'cloud' : 'auth_required';
   }
 
-  async init() {
+  async init(): Promise<void> {
     this.idb = await openIdb();
 
     if (isSupabaseConfigured()) {
       try {
-        const mod = await import('https://esm.sh/@supabase/supabase-js@2');
-        this.supabase = mod.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, {
+        this.supabase = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, {
           auth: {
             persistSession: true,
             autoRefreshToken: true,
@@ -170,24 +196,26 @@ class TutorDatabase {
     });
   }
 
-  async ensureLocalSeed() {
-    const existingSkills = await idbGetAll(this.idb, 'skills');
+  async ensureLocalSeed(): Promise<void> {
+    const existingSkills = await idbGetAll<Skill>(this.idb, 'skills');
     if (!existingSkills.length) {
       await idbPutMany(this.idb, 'skills', SEED_SKILLS);
     }
-    const existingLessons = await idbGetAll(this.idb, 'lessons');
+    const existingLessons = await idbGetAll<Lesson>(this.idb, 'lessons');
     if (!existingLessons.length) {
       await idbPutMany(this.idb, 'lessons', SEED_LESSONS);
+    } else if (!isSupabaseConfigured()) {
+      const existingSlugs = new Set(existingLessons.map(l => l.slug));
+      const missing = SEED_LESSONS.filter(l => !existingSlugs.has(l.slug));
+      if (missing.length) await idbPutMany(this.idb, 'lessons', missing);
     }
-    const existingCards = await idbGetAll(this.idb, 'cards');
+    const existingCards = await idbGetAll<Card>(this.idb, 'cards');
     if (!existingCards.length) {
       await idbPutMany(this.idb, 'cards', SEED_CARDS);
     }
   }
 
-  // --- Auth (Magic Link + Password for iOS PWA / Face ID) ---
-
-  async sendMagicLink(email) {
+  async sendMagicLink(email: string): Promise<void> {
     if (!this.supabase) throw new Error('Supabase не настроен');
     const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { error } = await this.supabase.auth.signInWithOtp({
@@ -197,38 +225,34 @@ class TutorDatabase {
     if (error) throw error;
   }
 
-  async signInWithPassword(email, password) {
+  async signInWithPassword(email: string, password: string): Promise<Session> {
     if (!this.supabase) throw new Error('Supabase не настроен');
     const { data, error } = await this.supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
-    if (error) throw error;
+    if (error || !data.session) throw error || new Error('Ошибка входа');
     this.session = data.session;
-    await this.syncNow();
     this.subscribeRealtime();
+    await this.syncNow();
     this.emit();
     return data.session;
   }
 
-  async updatePassword(newPassword) {
+  async updatePassword(newPassword: string): Promise<void> {
     if (!this.supabase || !this.session) throw new Error('Нужен вход в аккаунт');
     const { error } = await this.supabase.auth.updateUser({ password: newPassword });
     if (error) throw error;
   }
 
-  async signOut() {
-    if (this.supabase) {
-      await this.supabase.auth.signOut();
-    }
+  async signOut(): Promise<void> {
+    if (this.supabase) await this.supabase.auth.signOut();
     this.session = null;
     this.unsubscribeRealtime();
     this.emit();
   }
 
-  // --- Realtime ---
-
-  subscribeRealtime() {
+  subscribeRealtime(): void {
     if (!this.supabase || !this.session || this.realtimeChannel) return;
     try {
       this.realtimeChannel = this.supabase
@@ -239,44 +263,48 @@ class TutorDatabase {
         .on('postgres_changes', { event: '*', schema: 'public', table: 'cards' }, () => this.pullFromCloud())
         .subscribe();
     } catch {
-      // Realtime optional
+      // optional
     }
   }
 
-  unsubscribeRealtime() {
+  unsubscribeRealtime(): void {
     if (this.supabase && this.realtimeChannel) {
       this.supabase.removeChannel(this.realtimeChannel);
       this.realtimeChannel = null;
     }
   }
 
-  // --- Outbox + Cloud Sync ---
-
-  async enqueueOutbox(table, op, payload, conflictTarget = 'id') {
+  async enqueueOutbox(
+    table: string,
+    op: 'upsert' | 'update' | 'delete',
+    payload: Record<string, unknown>,
+    conflictTarget = 'id',
+  ): Promise<void> {
     if (!isSupabaseConfigured()) return;
-    await idbPut(this.idb, 'outbox', {
+    const item: OutboxItem = {
       id: uuid(),
       table,
       op,
       payload,
       conflictTarget,
       created_at: new Date().toISOString(),
-    });
+    };
+    await idbPut(this.idb, 'outbox', item);
     if (this.session && navigator.onLine) {
       this.flushOutbox();
     }
   }
 
-  async flushOutbox() {
+  async flushOutbox(): Promise<void> {
     if (!this.supabase || !this.session || !navigator.onLine) return;
-    const queue = (await idbGetAll(this.idb, 'outbox')).sort(
-      (a, b) => new Date(a.created_at) - new Date(b.created_at),
+    const queue = (await idbGetAll<OutboxItem>(this.idb, 'outbox')).sort(
+      (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     );
     const uid = this.session.user.id;
 
     for (const item of queue) {
       try {
-        const row = { ...item.payload, user_id: uid };
+        const row: Record<string, unknown> = { ...item.payload, user_id: uid };
         if (item.op === 'upsert') {
           const { error } = await this.supabase
             .from(item.table)
@@ -284,22 +312,22 @@ class TutorDatabase {
           if (error) throw error;
         } else if (item.op === 'update') {
           const { id, ...rest } = row;
-          const { error } = await this.supabase.from(item.table).update(rest).eq('id', id);
+          const { error } = await this.supabase.from(item.table).update(rest).eq('id', String(id));
           if (error) throw error;
         } else if (item.op === 'delete') {
-          const { error } = await this.supabase.from(item.table).delete().eq('id', row.id);
+          const { error } = await this.supabase.from(item.table).delete().eq('id', String(row.id));
           if (error) throw error;
         }
         await idbDelete(this.idb, 'outbox', item.id);
       } catch (err) {
-        console.warn('Outbox flush deferred:', item.table, err?.message || err);
+        console.warn('Outbox flush deferred:', item.table, err);
         this.syncState = 'error';
         break;
       }
     }
   }
 
-  async seedCloudIfEmpty() {
+  async seedCloudIfEmpty(): Promise<void> {
     if (!this.supabase || !this.session) return;
     const uid = this.session.user.id;
     const { data: existingSkills, error } = await this.supabase.from('skills').select('id').limit(1);
@@ -319,10 +347,10 @@ class TutorDatabase {
     );
   }
 
-  async pullFromCloud() {
+  async pullFromCloud(): Promise<void> {
     if (!this.supabase || !this.session || !navigator.onLine) return;
-    const tables = ['skills', 'lessons', 'attempts', 'questions', 'cards', 'reviews'];
-    const results = await Promise.all(tables.map(t => this.supabase.from(t).select('*')));
+    const tables = ['skills', 'lessons', 'attempts', 'questions', 'cards', 'reviews'] as const;
+    const results = await Promise.all(tables.map(t => this.supabase!.from(t).select('*')));
 
     for (let i = 0; i < tables.length; i += 1) {
       const { data, error } = results[i];
@@ -336,7 +364,7 @@ class TutorDatabase {
     this.emit();
   }
 
-  async syncNow() {
+  async syncNow(): Promise<void> {
     if (!this.supabase || !this.session) return;
     if (!navigator.onLine) {
       this.syncState = 'offline';
@@ -357,30 +385,28 @@ class TutorDatabase {
     this.emit();
   }
 
-  // --- Read Snapshot ---
-
-  async getSnapshot() {
+  async getSnapshot(): Promise<Snapshot> {
     const [skills, lessons, attempts, questions, cards, reviews, outbox, metaRows] = await Promise.all([
-      idbGetAll(this.idb, 'skills'),
-      idbGetAll(this.idb, 'lessons'),
-      idbGetAll(this.idb, 'attempts'),
-      idbGetAll(this.idb, 'questions'),
-      idbGetAll(this.idb, 'cards'),
-      idbGetAll(this.idb, 'reviews'),
-      idbGetAll(this.idb, 'outbox'),
-      idbGetAll(this.idb, 'meta'),
+      idbGetAll<Skill>(this.idb, 'skills'),
+      idbGetAll<Lesson>(this.idb, 'lessons'),
+      idbGetAll<Attempt>(this.idb, 'attempts'),
+      idbGetAll<TutorQuestion>(this.idb, 'questions'),
+      idbGetAll<Card>(this.idb, 'cards'),
+      idbGetAll<ReviewRecord>(this.idb, 'reviews'),
+      idbGetAll<OutboxItem>(this.idb, 'outbox'),
+      idbGetAll<{ key: string; value: unknown }>(this.idb, 'meta'),
     ]);
 
-    const meta = {};
+    const meta: AppMeta = {};
     for (const row of metaRows) {
-      meta[row.key] = row.value;
+      (meta as Record<string, unknown>)[row.key] = row.value;
     }
 
     skills.sort((a, b) => a.branch_order - b.branch_order || a.sort_order - b.sort_order);
     lessons.sort((a, b) => a.sort_order - b.sort_order);
-    questions.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    reviews.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    attempts.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+    questions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    reviews.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    attempts.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 
     return {
       skills,
@@ -398,14 +424,14 @@ class TutorDatabase {
     };
   }
 
-  async setMeta(key, value) {
+  async setMeta(key: string, value: unknown): Promise<void> {
     await idbPut(this.idb, 'meta', { key, value });
   }
 
-  async saveLessonProgress(lesson, stepIdx) {
-    const metaRows = await idbGetAll(this.idb, 'meta');
+  async saveLessonProgress(lesson: Lesson, stepIdx: number): Promise<void> {
+    const metaRows = await idbGetAll<{ key: string; value: unknown }>(this.idb, 'meta');
     const progRow = metaRows.find(r => r.key === 'lessonProgress');
-    const progress = { ...(progRow?.value || {}) };
+    const progress = { ...((progRow?.value as AppMeta['lessonProgress']) || {}) };
     if (stepIdx > 0) {
       progress[lesson.id] = { stepIdx, updatedAt: new Date().toISOString() };
     } else {
@@ -414,11 +440,7 @@ class TutorDatabase {
     await idbPut(this.idb, 'meta', { key: 'lessonProgress', value: progress });
 
     if (stepIdx > 0 && (lesson.status === 'recommended' || lesson.status === 'available')) {
-      const updated = {
-        ...lesson,
-        status: 'active',
-        updated_at: new Date().toISOString(),
-      };
+      const updated: Lesson = { ...lesson, status: 'active', updated_at: new Date().toISOString() };
       await idbPut(this.idb, 'lessons', updated);
       await this.enqueueOutbox('lessons', 'update', {
         id: updated.id,
@@ -429,47 +451,60 @@ class TutorDatabase {
     this.emit();
   }
 
-  async clearLessonProgress(lessonId) {
-    const metaRows = await idbGetAll(this.idb, 'meta');
+  async clearLessonProgress(lessonId: string): Promise<void> {
+    const metaRows = await idbGetAll<{ key: string; value: unknown }>(this.idb, 'meta');
     const progRow = metaRows.find(r => r.key === 'lessonProgress');
-    const progress = { ...(progRow?.value || {}) };
+    const progress = { ...((progRow?.value as AppMeta['lessonProgress']) || {}) };
     if (lessonId in progress) {
       delete progress[lessonId];
       await idbPut(this.idb, 'meta', { key: 'lessonProgress', value: progress });
     }
   }
 
-  // --- Mutations ---
-
-  async recordAttempt({ lessonId, stepId, kind, promptSnapshot, answer, verdict, listens = 0, ms = 0 }) {
-    const record = {
+  async recordAttempt(params: {
+    lessonId: string;
+    stepId: string;
+    kind: string;
+    promptSnapshot?: Record<string, unknown>;
+    answer: string;
+    verdict: Verdict;
+    listens?: number;
+    ms?: number;
+  }): Promise<Attempt> {
+    const record: Attempt = {
       id: uuid(),
-      lesson_id: lessonId,
-      step_id: stepId,
-      kind,
-      prompt_snapshot: promptSnapshot || {},
-      answer: String(answer ?? ''),
-      verdict,
-      listens,
-      ms,
+      lesson_id: params.lessonId,
+      step_id: params.stepId,
+      kind: params.kind,
+      prompt_snapshot: params.promptSnapshot || {},
+      answer: String(params.answer ?? ''),
+      verdict: params.verdict,
+      listens: params.listens || 0,
+      ms: params.ms || 0,
       device: detectDevice(),
       created_at: new Date().toISOString(),
     };
     await idbPut(this.idb, 'attempts', record);
-    await this.enqueueOutbox('attempts', 'upsert', record, 'id');
+    await this.enqueueOutbox('attempts', 'upsert', record as unknown as Record<string, unknown>, 'id');
     this.emit();
     return record;
   }
 
-  async askTutor({ lessonId = null, stepId = null, attemptId = null, context = {}, text }) {
-    const clean = String(text || '').trim();
+  async askTutor(params: {
+    lessonId?: string | null;
+    stepId?: string | null;
+    attemptId?: string | null;
+    context?: Record<string, unknown>;
+    text: string;
+  }): Promise<TutorQuestion | null> {
+    const clean = String(params.text || '').trim();
     if (!clean) return null;
-    const record = {
+    const record: TutorQuestion = {
       id: uuid(),
-      lesson_id: lessonId,
-      step_id: stepId,
-      attempt_id: attemptId,
-      context,
+      lesson_id: params.lessonId ?? null,
+      step_id: params.stepId ?? null,
+      attempt_id: params.attemptId ?? null,
+      context: params.context || {},
       text: clean,
       status: 'open',
       answer_md: null,
@@ -477,14 +512,14 @@ class TutorDatabase {
       answered_at: null,
     };
     await idbPut(this.idb, 'questions', record);
-    await this.enqueueOutbox('questions', 'upsert', record, 'id');
+    await this.enqueueOutbox('questions', 'upsert', record as unknown as Record<string, unknown>, 'id');
     this.emit();
     return record;
   }
 
-  async completeLesson(lesson) {
+  async completeLesson(lesson: Lesson): Promise<Lesson> {
     await this.clearLessonProgress(lesson.id);
-    const updated = {
+    const updated: Lesson = {
       ...lesson,
       status: 'completed',
       completed_at: lesson.completed_at || new Date().toISOString(),
@@ -501,26 +536,25 @@ class TutorDatabase {
     return updated;
   }
 
-  async addCard(cardInput) {
-    const existing = await idbGetAll(this.idb, 'cards');
-    const cardKey = cardInput.card_key || makeCardKey(cardInput.kind, cardInput.front?.primary || cardInput.tts_text || '');
+  async addCard(cardInput: AddCardInput): Promise<{ card: Card; created: boolean }> {
+    const existing = await idbGetAll<Card>(this.idb, 'cards');
+    const kind = cardInput.kind || 'fr_ru';
+    const cardKey = cardInput.card_key || makeCardKey(kind, cardInput.front?.primary || cardInput.tts_text || '');
     const duplicate = existing.find(c => c.card_key === cardKey);
-    if (duplicate) {
-      return { card: duplicate, created: false };
-    }
+    if (duplicate) return { card: duplicate, created: false };
 
     const nowIso = new Date().toISOString();
-    const record = {
+    const record: Card = {
       id: uuid(),
       card_key: cardKey,
-      kind: cardInput.kind || 'fr_ru',
-      front: cardInput.front || {},
-      back: cardInput.back || {},
+      kind,
+      front: cardInput.front || { primary: '' },
+      back: cardInput.back || { primary: '' },
       tts_text: cardInput.tts_text || '',
       tags: cardInput.tags || [],
-      subskill_id: cardInput.subskill_id || null,
+      subskill_id: cardInput.subskill_id ?? null,
       source: cardInput.source || 'manual',
-      source_ref: cardInput.source_ref || null,
+      source_ref: cardInput.source_ref ?? null,
       due: nowIso,
       stability: 0,
       difficulty: 0,
@@ -535,13 +569,13 @@ class TutorDatabase {
       updated_at: nowIso,
     };
     await idbPut(this.idb, 'cards', record);
-    await this.enqueueOutbox('cards', 'upsert', record, 'user_id,card_key');
+    await this.enqueueOutbox('cards', 'upsert', record as unknown as Record<string, unknown>, 'user_id,card_key');
     this.emit();
     return { card: record, created: true };
   }
 
-  async submitReview(card, ratingOutcome, ms = 0) {
-    const stateBefore = {
+  async submitReview(card: Card, ratingOutcome: RatingOutcome, ms = 0) {
+    const stateBefore: ReviewRecord['state_before'] = {
       due: card.due,
       stability: card.stability,
       difficulty: card.difficulty,
@@ -553,13 +587,13 @@ class TutorDatabase {
       last_review: card.last_review,
     };
 
-    const updatedCard = {
+    const updatedCard: Card = {
       ...card,
       ...ratingOutcome.patch,
       updated_at: new Date().toISOString(),
     };
 
-    const reviewRecord = {
+    const reviewRecord: ReviewRecord = {
       id: uuid(),
       card_id: card.id,
       rating: ratingOutcome.rating,
@@ -572,17 +606,17 @@ class TutorDatabase {
 
     await idbPut(this.idb, 'cards', updatedCard);
     await idbPut(this.idb, 'reviews', reviewRecord);
-    await this.enqueueOutbox('cards', 'upsert', updatedCard, 'user_id,card_key');
-    await this.enqueueOutbox('reviews', 'upsert', reviewRecord, 'id');
+    await this.enqueueOutbox('cards', 'upsert', updatedCard as unknown as Record<string, unknown>, 'user_id,card_key');
+    await this.enqueueOutbox('reviews', 'upsert', reviewRecord as unknown as Record<string, unknown>, 'id');
     this.emit();
     return { updatedCard, reviewRecord, stateBefore };
   }
 
-  async undoReview(cardBefore, reviewId) {
-    const restored = { ...cardBefore, updated_at: new Date().toISOString() };
+  async undoReview(cardBefore: Card, reviewId: string): Promise<void> {
+    const restored: Card = { ...cardBefore, updated_at: new Date().toISOString() };
     await idbPut(this.idb, 'cards', restored);
     await idbDelete(this.idb, 'reviews', reviewId);
-    await this.enqueueOutbox('cards', 'upsert', restored, 'user_id,card_key');
+    await this.enqueueOutbox('cards', 'upsert', restored as unknown as Record<string, unknown>, 'user_id,card_key');
     await this.enqueueOutbox('reviews', 'delete', { id: reviewId }, 'id');
     this.emit();
   }

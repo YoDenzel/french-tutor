@@ -1,8 +1,8 @@
-// French pronunciation (Web Speech API), accent bar helpers, and diacritic-aware grading.
+import type { Verdict } from '../types';
 
 export const ACCENT_KEYS = ['é', 'è', 'ê', 'ë', 'à', 'â', 'ç', 'ù', 'û', 'ô', 'î', 'ï', 'œ', '’'];
 
-const POSTFIX_MAP = {
+const POSTFIX_MAP: Record<string, string> = {
   "e'": 'é',
   'e`': 'è',
   'e^': 'ê',
@@ -17,38 +17,36 @@ const POSTFIX_MAP = {
   'i"': 'ï',
 };
 
-export function applyDesktopPostfixShortcut(inputEl) {
+export function applyDesktopPostfixShortcut(inputEl: HTMLInputElement | HTMLTextAreaElement): string | null {
   const pos = inputEl.selectionStart;
-  if (pos === null || pos < 2) {
-    return false;
-  }
+  if (pos === null || pos < 2) return null;
   const val = inputEl.value;
   const pair = val.slice(pos - 2, pos);
-  const lowerPair = pair.toLowerCase();
-  const replacement = POSTFIX_MAP[lowerPair];
-  if (!replacement) {
-    return false;
-  }
+  const replacement = POSTFIX_MAP[pair.toLowerCase()];
+  if (!replacement) return null;
   const cased = pair[0] === pair[0].toUpperCase() ? replacement.toUpperCase() : replacement;
-  inputEl.value = val.slice(0, pos - 2) + cased + val.slice(pos);
+  const nextVal = val.slice(0, pos - 2) + cased + val.slice(pos);
+  inputEl.value = nextVal;
   inputEl.setSelectionRange(pos - 1, pos - 1);
-  return true;
+  return nextVal;
 }
 
-export function insertCharAtCursor(inputEl, ch) {
+export function insertCharAtCursor(inputEl: HTMLInputElement | HTMLTextAreaElement, ch: string): string {
   const start = inputEl.selectionStart ?? inputEl.value.length;
   const end = inputEl.selectionEnd ?? inputEl.value.length;
   const val = inputEl.value;
-  inputEl.value = val.slice(0, start) + ch + val.slice(end);
+  const nextVal = val.slice(0, start) + ch + val.slice(end);
+  inputEl.value = nextVal;
   const nextPos = start + ch.length;
   inputEl.focus();
   inputEl.setSelectionRange(nextPos, nextPos);
+  return nextVal;
 }
 
-export function normalizeBase(text) {
+export function normalizeBase(text: string): string {
   return String(text ?? '')
     .normalize('NFC')
-    .replace(/[\u2018\u2019\u02BC`]/g, "'") // Normalize iOS smart apostrophes to straight '
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
     .replace(/\s*'\s*/g, "'")
     .replace(/[.,!?;:«»"()—–-]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -56,7 +54,7 @@ export function normalizeBase(text) {
     .toLowerCase();
 }
 
-export function stripDiacritics(text) {
+export function stripDiacritics(text: string): string {
   return normalizeBase(text)
     .replace(/œ/g, 'oe')
     .replace(/æ/g, 'ae')
@@ -65,7 +63,7 @@ export function stripDiacritics(text) {
     .normalize('NFC');
 }
 
-function escapeHtml(s) {
+function escapeHtml(s: string): string {
   return String(s ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -73,34 +71,27 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-/**
- * Highlights diacritic / character differences between expected and user input.
- */
-export function buildAccentDiffHtml(userRaw, expectedRaw) {
-  const u = normalizeBase(userRaw);
-  const e = normalizeBase(expectedRaw);
-  const uChars = Array.from(u);
-  const eChars = Array.from(e);
+export function buildAccentDiffHtml(userRaw: string, expectedRaw: string): string {
+  const uChars = Array.from(normalizeBase(userRaw));
+  const eChars = Array.from(normalizeBase(expectedRaw));
   const len = Math.max(uChars.length, eChars.length);
   let html = '';
   for (let i = 0; i < len; i += 1) {
     const ec = eChars[i] ?? '';
     const uc = uChars[i] ?? '';
     if (!ec) continue;
-    if (ec === uc) {
-      html += escapeHtml(ec);
-    } else {
-      html += `<mark class="diff-mark">${escapeHtml(ec)}</mark>`;
-    }
+    html += ec === uc ? escapeHtml(ec) : `<mark class="diff-mark">${escapeHtml(ec)}</mark>`;
   }
   return html;
 }
 
-/**
- * Grades typed French input against an array of accepted variants.
- * Returns { verdict: 'correct' | 'near' | 'wrong', matchedExpected, diffHtml }
- */
-export function gradeFrenchInput(userInput, acceptedList) {
+export interface GradeResult {
+  verdict: Verdict;
+  matchedExpected: string;
+  diffHtml: string;
+}
+
+export function gradeFrenchInput(userInput: string, acceptedList: string[] | string): GradeResult {
   const list = Array.isArray(acceptedList) ? acceptedList : [acceptedList];
   const normUser = normalizeBase(userInput);
   if (!normUser) {
@@ -109,11 +100,7 @@ export function gradeFrenchInput(userInput, acceptedList) {
 
   for (const candidate of list) {
     if (normalizeBase(candidate) === normUser) {
-      return {
-        verdict: 'correct',
-        matchedExpected: candidate,
-        diffHtml: escapeHtml(candidate),
-      };
+      return { verdict: 'correct', matchedExpected: candidate, diffHtml: escapeHtml(candidate) };
     }
   }
 
@@ -128,19 +115,13 @@ export function gradeFrenchInput(userInput, acceptedList) {
     }
   }
 
-  return {
-    verdict: 'wrong',
-    matchedExpected: list[0] || '',
-    diffHtml: escapeHtml(list[0] || ''),
-  };
+  return { verdict: 'wrong', matchedExpected: list[0] || '', diffHtml: escapeHtml(list[0] || '') };
 }
 
-// --- Web Speech API (French TTS) ---
-
 export const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
-let cachedVoice = null;
+let cachedVoice: SpeechSynthesisVoice | null = null;
 
-function pickBestFrenchVoice() {
+function pickBestFrenchVoice(): SpeechSynthesisVoice | null {
   if (!speechSupported) return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
@@ -163,7 +144,7 @@ if (speechSupported) {
   };
 }
 
-export function speakFrench(text, rate = 0.94) {
+export function speakFrench(text: string, rate = 0.94, onEnd?: () => void): boolean {
   if (!speechSupported || !text) return false;
   const clean = String(text).replace(/…/g, '').replace(/\s+/g, ' ').trim();
   if (!clean) return false;
@@ -172,15 +153,22 @@ export function speakFrench(text, rate = 0.94) {
     const u = new SpeechSynthesisUtterance(clean);
     u.lang = 'fr-FR';
     u.rate = rate;
-    if (!cachedVoice) {
-      cachedVoice = pickBestFrenchVoice();
-    }
-    if (cachedVoice) {
-      u.voice = cachedVoice;
-    }
+    if (!cachedVoice) cachedVoice = pickBestFrenchVoice();
+    if (cachedVoice) u.voice = cachedVoice;
+    if (onEnd) u.onend = onEnd;
     window.speechSynthesis.speak(u);
     return true;
   } catch {
     return false;
+  }
+}
+
+export function stopSpeaking(): void {
+  if (speechSupported) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
   }
 }

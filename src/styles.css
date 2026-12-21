@@ -1733,3 +1733,45 @@ textarea {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Ledger groups, Story (Comprehensible Input), Shadowing & Free Write */
+.ledger-group {
+  border-top: 1px solid var(--hairline);
+}
+
+.ledger-group:first-child {
+  border-top: 0;
+}
+
+.story-line {
+  padding: 13px 18px;
+  border-top: 1px solid var(--hairline);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.story-line:first-child {
+  border-top: 0;
+}
+
+.story-line:hover {
+  background: color-mix(in srgb, var(--well) 50%, transparent);
+}
+
+.story-line.is-playing {
+  background: var(--cobalt-soft);
+}
+
+.story-ru {
+  font-size: 0.88rem;
+  color: var(--ink-2);
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--hairline);
+}
+
+.btn-rec-active {
+  background: var(--terracotta-soft);
+  border-color: var(--terracotta);
+  color: var(--terracotta);
+}

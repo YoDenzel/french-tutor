@@ -1,4 +1,4 @@
-// Initial seed data (skills from Denis's 2026-12-20 diagnostic, 4 rich v2 lessons, and 8 FSRS cards).
+import type { Card, Lesson, Skill } from '../types';
 
 export const LEVEL_WORDS = [
   'ещё не начинали',
@@ -17,7 +17,7 @@ export const PHRASES_OF_DAY = [
   { fr: 'Qui ne risque rien n’a rien.', ru: 'Кто не рискует, тот не выигрывает.' },
 ];
 
-export const SEED_SKILLS = [
+export const SEED_SKILLS: Skill[] = [
   // Branch 1: A1
   {
     id: 'a1-reading',
@@ -378,8 +378,8 @@ export const SEED_SKILLS = [
   },
 ];
 
-// Deterministic UUIDs for seed lessons so local + Supabase stay aligned
-export const SEED_LESSONS = [
+export const SEED_LESSONS: Lesson[] = [
+  // Lesson 1: Silent endings & -ent
   {
     id: '11111111-1111-4111-8111-000000000001',
     slug: 'a1-l1-silent-endings',
@@ -388,14 +388,14 @@ export const SEED_LESSONS = [
     subskill_id: 'a1-reading',
     title: 'Немые концовки, глагольное -ent и au / eau',
     subtitle: 'Закрываем главные ловушки чтения из диагностики',
-    duration_min: 8,
+    duration_min: 9,
     status: 'recommended',
     origin: 'seed',
     completed_at: null,
     debriefed_at: null,
     debrief_md: null,
     created_at: '2026-12-20T14:00:00Z',
-    updated_at: '2026-12-20T14:00:00Z',
+    updated_at: '2026-12-21T13:00:00Z',
     body: {
       steps: [
         {
@@ -473,6 +473,16 @@ export const SEED_LESSONS = [
           correctAnswer: 'un sac',
         },
         {
+          id: 'l1-s1',
+          kind: 'shadowing',
+          prompt: 'Повтори вслух за диктором в одном ритме',
+          phrase: 'Ils mangent beaucoup de gâteaux chauds.',
+          phonetic: '[иль манж бо-ку дё га-то шо]',
+          translation: 'Они едят много горячих пирожных.',
+          tip: 'Проглоти -ent в mangent, -p в beaucoup, -x в gâteaux и -ds в chauds — ударение на последний слог фразы.',
+          audio: 'Ils mangent beaucoup de gâteaux chauds.',
+        },
+        {
           id: 'l1-e6',
           kind: 'tile_build',
           prompt: 'Собери фразу: «Они едят много горячих пирожных»',
@@ -484,7 +494,7 @@ export const SEED_LESSONS = [
           id: 'l1-e7',
           kind: 'dictation',
           prompt: 'Аудио-диктант: послушай и напечатай фразу',
-          hintRu: 'Подсказка: в глаголе -ent немое, в наречии — носовое',
+          hintRu: 'В глаголе -ent немое, в наречии — носовое',
           accepted: ['Ils parlent lentement'],
           audio: 'Ils parlent lentement',
         },
@@ -492,7 +502,7 @@ export const SEED_LESSONS = [
           id: 'l1-e8',
           kind: 'type_recall',
           prompt: 'Напечатай по-французски: «много пирожных»',
-          hintRu: 'Подсказка: используй панель акцентов для â',
+          hintRu: 'Используй панель акцентов для â',
           accepted: ['beaucoup de gâteaux'],
           audio: 'beaucoup de gâteaux',
         },
@@ -514,7 +524,7 @@ export const SEED_LESSONS = [
       suggestedCards: [
         {
           kind: 'pronunciation',
-          front: { primary: 'ils mangent', subtitle: 'Как звучит глагол?' },
+          front: { primary: 'ils mangent', subtitle: 'Как звучит глагол?', word: 'mangent', silentIndices: [4, 5, 6] },
           back: { primary: '[иль манж]', note: 'Глагольное -ent всегда немое.' },
           tts_text: 'Ils mangent',
           tags: ['A1', 'чтение'],
@@ -537,6 +547,7 @@ export const SEED_LESSONS = [
     },
   },
 
+  // Lesson 2: Nasals, c/g/ç, accents + cafe dialogue + interleaving
   {
     id: '11111111-1111-4111-8111-000000000002',
     slug: 'a1-l2-nasals-accents',
@@ -552,7 +563,7 @@ export const SEED_LESSONS = [
     debriefed_at: null,
     debrief_md: null,
     created_at: '2026-12-20T14:05:00Z',
-    updated_at: '2026-12-20T14:05:00Z',
+    updated_at: '2026-12-21T13:00:00Z',
     body: {
       steps: [
         {
@@ -600,7 +611,7 @@ export const SEED_LESSONS = [
           id: 'l2-e3',
           kind: 'type_recall',
           prompt: 'Напечатай слово «французский» (не забудь хвостик ç)',
-          hintRu: 'Нажми на ç на панели акцентов',
+          hintRu: 'Нажми на ç на панели акцентов или c, на клавиатуре',
           accepted: ['français'],
           audio: 'français',
         },
@@ -608,15 +619,25 @@ export const SEED_LESSONS = [
           id: 'l2-e4',
           kind: 'dictation',
           prompt: 'Аудио-диктант: послушай заказ и напечатай его',
-          hintRu: 'Три слова, не забудь акцент é и немую -d в конце',
+          hintRu: 'Три слова: не забудь акцент é и немую -d в конце',
           accepted: ['un café chaud'],
           audio: 'un café chaud',
+        },
+        {
+          id: 'l2-s1',
+          kind: 'shadowing',
+          prompt: 'Повтори заказ в кафе вслух',
+          phrase: 'Bonjour, un café chaud et un gâteau, s’il vous plaît.',
+          phonetic: '[бонжур, ён кафе шо э ён гато, силь ву плэ]',
+          translation: 'Здравствуйте, горячий кофе и пирожное, пожалуйста.',
+          tip: 'В «s’il vous plaît» слова сливаются в одну ритмическую группу, -t на конце немая.',
+          audio: 'Bonjour, un café chaud et un gâteau, s’il vous plaît.',
         },
         {
           id: 'l2-e5',
           kind: 'dialogue',
           title: 'Мини-диалог · В кафе',
-          prompt: 'Прочитай и послушай диалог (нажми на реплику, чтобы увидеть перевод), затем выбери свой ответ:',
+          prompt: 'Прочитай и послушай диалог (тап по реплике — перевод), затем выбери свой ответ:',
           lines: [
             { speaker: 'Serveur', fr: 'Bonjour ! Vous désirez ?', ru: 'Здравствуйте! Что вы желаете?' },
             { speaker: 'Denis', fr: 'Bonjour, un café et un gâteau, s’il vous plaît.', ru: 'Здравствуйте, кофе и пирожное, пожалуйста.' },
@@ -626,6 +647,17 @@ export const SEED_LESSONS = [
           options: ['Oui, merci !', 'Non, bonjour !', 'Ça va, au revoir.'],
           answerIndex: 0,
           correctAnswer: 'Oui, merci !',
+        },
+        {
+          id: 'l2-mix1',
+          kind: 'choice',
+          interleaved: true,
+          prompt: 'Смешанная проверка (Урок 1 + Урок 2): как звучит глагол «Ils commencent» (они начинают)?',
+          frenchFocus: 'Ils commencent',
+          audio: 'Ils commencent',
+          options: ['иль коменс', 'иль команс', 'иль комансон', 'иль команк'],
+          answerIndex: 1,
+          correctAnswer: 'иль команс',
         },
       ],
       suggestedCards: [
@@ -647,6 +679,7 @@ export const SEED_LESSONS = [
     },
   },
 
+  // Lesson 3: Articles, plural & pas de + shadowing + free_write
   {
     id: '11111111-1111-4111-8111-000000000003',
     slug: 'a1-l3-articles-pas-de',
@@ -655,14 +688,14 @@ export const SEED_LESSONS = [
     subskill_id: 'a1-articles',
     title: 'Артикли, мн.ч. и золотое правило pas de',
     subtitle: 'Закрываем «je n’ai pas voiture» и «deux chat» из диагностики',
-    duration_min: 9,
+    duration_min: 10,
     status: 'available',
     origin: 'seed',
     completed_at: null,
     debriefed_at: null,
     debrief_md: null,
     created_at: '2026-12-20T14:10:00Z',
-    updated_at: '2026-12-20T14:10:00Z',
+    updated_at: '2026-12-21T13:00:00Z',
     body: {
       steps: [
         {
@@ -690,6 +723,7 @@ export const SEED_LESSONS = [
         {
           id: 'l3-e1',
           kind: 'tap_silent',
+          interleaved: true,
           prompt: 'Отметь немые буквы в слове (мн.ч.)',
           word: 'chats',
           translation: 'коты',
@@ -739,6 +773,25 @@ export const SEED_LESSONS = [
           answerIndex: 1,
           correctAnswer: 'Ce n’est pas un chat',
         },
+        {
+          id: 'l3-s1',
+          kind: 'shadowing',
+          prompt: 'Повтори вслух целиком с естественной паузой на mais',
+          phrase: 'Je n’ai pas de voiture, mais j’ai deux chats.',
+          phonetic: '[жё нэ па дё вуатюр, мэ жэ дё ша]',
+          translation: 'У меня нет машины, но у меня есть два кота.',
+          tip: '«pas de» звучит быстро и слитно, почти как [па-дё], без тяжёлого ударения.',
+          audio: 'Je n’ai pas de voiture, mais j’ai deux chats.',
+        },
+        {
+          id: 'l3-fw1',
+          kind: 'free_write',
+          prompt: 'Твоя фраза для разбора с тутором: напиши 2 коротких предложения — что у тебя есть и чего у тебя нет',
+          hintRu: 'Можно использовать любые знакомые слова (café, voiture, chat, temps, ami, ordinateur…). Тутор разберёт твой ответ в чате.',
+          checklist: ['Поставь артикль в утверждении (un / une / des)', 'Замени артикль на de / d’ в отрицании'],
+          sampleModel: 'J’ai un ordinateur, mais je n’ai pas de voiture.',
+          sampleRu: 'У меня есть компьютер, но у меня нет машины.',
+        },
       ],
       suggestedCards: [
         {
@@ -766,6 +819,7 @@ export const SEED_LESSONS = [
     },
   },
 
+  // Lesson 4: Cities, au/à la, où + aller + interleaving + free_write
   {
     id: '11111111-1111-4111-8111-000000000004',
     slug: 'a1-l4-prepositions-questions',
@@ -774,14 +828,14 @@ export const SEED_LESSONS = [
     subskill_id: 'a1-prepositions',
     title: 'Города, слитные формы au / à la и вопрос с où',
     subtitle: 'Закрываем «j’habite au Tbilisi» и «quand vous fait ce soir»',
-    duration_min: 9,
+    duration_min: 10,
     status: 'available',
     origin: 'seed',
     completed_at: null,
     debriefed_at: null,
     debrief_md: null,
     created_at: '2026-12-21T09:00:00Z',
-    updated_at: '2026-12-21T09:00:00Z',
+    updated_at: '2026-12-21T13:00:00Z',
     body: {
       steps: [
         {
@@ -867,6 +921,20 @@ export const SEED_LESSONS = [
           audio: 'au restaurant ou à la bibliothèque',
         },
         {
+          id: 'l4-mix1',
+          kind: 'choice',
+          interleaved: true,
+          prompt: 'Смешанная проверка (Урок 3 + Урок 4): «В ресторане нет горячих пирожных»',
+          audio: 'Il n’y a pas de gâteaux chauds au restaurant.',
+          options: [
+            'Il n’y a pas des gâteaux chauds à le restaurant.',
+            'Il n’y a pas de gâteaux chauds au restaurant.',
+            'Il n’y a pas gâteaux chauds au restaurant.',
+          ],
+          answerIndex: 1,
+          correctAnswer: 'Il n’y a pas de gâteaux chauds au restaurant.',
+        },
+        {
           id: 'l4-e7',
           kind: 'dialogue',
           title: 'Мини-диалог · Планы на вечер',
@@ -877,13 +945,18 @@ export const SEED_LESSONS = [
             { speaker: 'Camille', fr: 'Super ! Et tu habites toujours à Tbilissi ?', ru: 'Супер! А ты всё ещё живёшь в Тбилиси?' },
           ],
           yourTurnPrompt: 'Ответь: «Да, я живу в Тбилиси»',
-          options: [
-            'Oui, j’habite à Tbilissi.',
-            'Oui, j’habite au Tbilissi.',
-            'Oui, je vais à Tbilissi.',
-          ],
+          options: ['Oui, j’habite à Tbilissi.', 'Oui, j’habite au Tbilissi.', 'Oui, je vais à Tbilissi.'],
           answerIndex: 0,
           correctAnswer: 'Oui, j’habite à Tbilissi.',
+        },
+        {
+          id: 'l4-fw1',
+          kind: 'free_write',
+          prompt: 'Своя фраза для разбора: напиши 2 предложения — где ты живёшь и куда пойдёшь сегодня вечером',
+          hintRu: 'Попробуй использовать à + город и au / à la / à l’ для места.',
+          checklist: ['Город с предлогом à', 'Место с правильной слитной формой (au / à la / à l’)'],
+          sampleModel: 'J’habite à Tbilissi. Ce soir, je vais au café avec un ami.',
+          sampleRu: 'Я живу в Тбилиси. Сегодня вечером я иду в кафе с другом.',
         },
       ],
       suggestedCards: [
@@ -911,12 +984,326 @@ export const SEED_LESSONS = [
       ],
     },
   },
+
+  // Lesson 5 (NEW): Core 4 verbs — être, avoir, aller, faire + on
+  {
+    id: '11111111-1111-4111-8111-000000000005',
+    slug: 'a1-l5-core-verbs',
+    sort_order: 5,
+    branch_id: 'A1',
+    subskill_id: 'a1-verbs',
+    title: 'Опорная четвёрка: être, avoir, aller, faire',
+    subtitle: 'Ядро живой речи + разговорное on вместо nous',
+    duration_min: 10,
+    status: 'available',
+    origin: 'seed',
+    completed_at: null,
+    debriefed_at: null,
+    debrief_md: null,
+    created_at: '2026-12-21T13:10:00Z',
+    updated_at: '2026-12-21T13:10:00Z',
+    body: {
+      steps: [
+        {
+          id: 'l5-t1',
+          kind: 'theory',
+          title: 'être (быть) и avoir (иметь) + разговорное on',
+          body: 'Эти два глагола встречаются в каждой второй фразе. Лайфхак живого французского: вместо «nous» в речи почти всегда говорят «on» — а спрягается on точно так же, как il / elle!',
+          examples: [
+            { fr: 'je suis · tu es · il/on est · nous sommes · vous êtes · ils sont', phonetic: 'быть (être)', note: 'On est à Tbilissi = Мы в Тбилиси' },
+            { fr: 'j’ai · tu as · il/on a · nous avons · vous avez · ils ont', phonetic: 'иметь (avoir)', note: 'Связывание: vous avez [ву заве], ils ont [иль зон]' },
+          ],
+        },
+        {
+          id: 'l5-t2',
+          kind: 'theory',
+          title: 'aller (идти / ехать) и faire (делать)',
+          body: 'aller и faire — главные глаголы действия. Особое внимание на форму «vous faites» (НЕ *vous faisez*!) и «ils font / ils vont».',
+          examples: [
+            { fr: 'je vais · tu vas · il/on va · nous allons · vous allez · ils vont', phonetic: 'идти / ехать (aller)', note: 'On va au café ? = Пойдём в кафе?' },
+            { fr: 'je fais · tu fais · il/on fait · nous faisons · vous faites · ils font', phonetic: 'делать (faire)', note: 'Qu’est-ce que vous faites ? = Что вы делаете?' },
+          ],
+        },
+        {
+          id: 'l5-e1',
+          kind: 'choice',
+          prompt: 'Выбери правильную форму être: «Мы в Тбилиси» (формально с nous)',
+          audio: 'Nous sommes à Tbilissi.',
+          options: ['Nous sont à Tbilissi', 'Nous sommes à Tbilissi', 'Nous êtes à Tbilissi', 'Nous avons à Tbilissi'],
+          answerIndex: 1,
+          correctAnswer: 'Nous sommes à Tbilissi',
+        },
+        {
+          id: 'l5-e2',
+          kind: 'choice',
+          prompt: 'Ловушка с faire! Как спросить: «Что вы делаете сегодня вечером?»',
+          audio: 'Vous faites quoi ce soir ?',
+          options: ['Vous fait quoi ce soir ?', 'Vous faisez quoi ce soir ?', 'Vous faites quoi ce soir ?', 'Vous font quoi ce soir ?'],
+          answerIndex: 2,
+          correctAnswer: 'Vous faites quoi ce soir ?',
+        },
+        {
+          id: 'l5-e3',
+          kind: 'listen_choice',
+          prompt: 'Послушай фразу. Что предлагает собеседник?',
+          audio: 'On va au café ce soir ?',
+          options: [
+            'Он один идёт в кафе сегодня вечером?',
+            'Пойдём (мы) в кафе сегодня вечером?',
+            'Они уже были в кафе сегодня вечером?',
+          ],
+          answerIndex: 1,
+          correctAnswer: 'Пойдём (мы) в кафе сегодня вечером?',
+        },
+        {
+          id: 'l5-e4',
+          kind: 'tile_build',
+          prompt: 'Собери живую фразу: «Утром мы занимаемся спортом и идём в кафе» (через on)',
+          tiles: ['on', 'fait', 'du', 'sport', 'le', 'matin', 'et', 'on', 'va', 'au', 'café', 'font'],
+          accepted: ['On fait du sport le matin et on va au café'],
+          audio: 'On fait du sport le matin et on va au café.',
+        },
+        {
+          id: 'l5-e5',
+          kind: 'dictation',
+          prompt: 'Аудио-диктант: послушай связывание [иль зон] и запиши фразу',
+          hintRu: 'Глагол avoir в 3-м лице мн.ч. + два кота',
+          accepted: ['Ils ont deux chats'],
+          audio: 'Ils ont deux chats',
+        },
+        {
+          id: 'l5-e6',
+          kind: 'type_recall',
+          prompt: 'Напечатай по-французски: «Я в Тбилиси» (через être)',
+          hintRu: 'je + форма être + предлог перед городом',
+          accepted: ['Je suis à Tbilissi', 'Je suis à Tbilisi'],
+          audio: 'Je suis à Tbilissi',
+        },
+        {
+          id: 'l5-s1',
+          kind: 'shadowing',
+          prompt: 'Повтори вслух два живых вопроса подряд',
+          phrase: 'Vous faites quoi ce soir ? On va au restaurant ?',
+          phonetic: '[ву фэт куа сё суар ? он ва о рэсторан ?]',
+          translation: 'Что вы делаете сегодня вечером? Пойдём в ресторан?',
+          tip: 'Интонация в разговорных вопросах плавно поднимается к самому концу.',
+          audio: 'Vous faites quoi ce soir ? On va au restaurant ?',
+        },
+        {
+          id: 'l5-mix1',
+          kind: 'choice',
+          interleaved: true,
+          prompt: 'Смешанная проверка (Урок 3 + Урок 5): «У них нет машины»',
+          audio: 'Ils n’ont pas de voiture.',
+          options: [
+            'Ils ne sont pas de voiture.',
+            'Ils n’ont pas voiture.',
+            'Ils n’ont pas de voiture.',
+            'Ils n’ont pas une voiture.',
+          ],
+          answerIndex: 2,
+          correctAnswer: 'Ils n’ont pas de voiture.',
+        },
+        {
+          id: 'l5-fw1',
+          kind: 'free_write',
+          prompt: 'Твоя фраза для разбора: напиши 2–3 коротких предложения про свой день или вечер',
+          hintRu: 'Задействуй минимум 2 глагола из четвёрки être / avoir / aller / faire (можно и разговорное on).',
+          checklist: ['Два разных глагола из четвёрки', 'Верное согласование с подлежащим'],
+          sampleModel: 'Je suis développeur. Le matin, je fais du sport et je vais au café.',
+          sampleRu: 'Я разработчик. Утром я занимаюсь спортом и иду в кафе.',
+        },
+      ],
+      suggestedCards: [
+        {
+          kind: 'ru_fr',
+          front: { primary: 'Что вы делаете сегодня вечером?', subtitle: 'Разговорный вопрос с faire' },
+          back: { primary: 'Vous faites quoi ce soir ?', note: 'faire → vous faites (неправильная форма!).' },
+          tts_text: 'Vous faites quoi ce soir ?',
+          tags: ['A1', 'глаголы'],
+        },
+        {
+          kind: 'cloze',
+          front: { primary: 'On ___ au café ce soir ?', subtitle: 'Разговорное «мы» + aller' },
+          back: { primary: 'va', note: 'on всегда спрягается как il / elle → on va.' },
+          tts_text: 'On va au café ce soir ?',
+          tags: ['A1', 'глаголы'],
+        },
+        {
+          kind: 'audio',
+          front: { primary: 'Послушай и переведи', subtitle: 'Связывание ils ont' },
+          back: { primary: 'Ils ont deux chats', note: 'У них два кота. [иль зон дё ша] — слышно связывание -s → [з].' },
+          tts_text: 'Ils ont deux chats',
+          tags: ['A1', 'глаголы', 'аудио'],
+        },
+      ],
+    },
+  },
+
+  // Lesson 6 (NEW): Comprehensible Input Story + c'est / il y a + est-ce que
+  {
+    id: '11111111-1111-4111-8111-000000000006',
+    slug: 'a1-l6-story-cest-ilya',
+    sort_order: 6,
+    branch_id: 'A1',
+    subskill_id: 'a1-sentences',
+    title: 'C’est / il y a, вопросы est-ce que и мини-история',
+    subtitle: 'Первое связное чтение на слух (Comprehensible Input) + конструкция фразы',
+    duration_min: 11,
+    status: 'available',
+    origin: 'seed',
+    completed_at: null,
+    debriefed_at: null,
+    debrief_md: null,
+    created_at: '2026-12-21T13:15:00Z',
+    updated_at: '2026-12-21T13:15:00Z',
+    body: {
+      steps: [
+        {
+          id: 'l6-t1',
+          kind: 'theory',
+          title: 'c’est (это) vs il y a (есть / имеется)',
+          body: 'il y a показывает, что что-то существует в каком-то месте («Здесь есть хорошее кафе»). c’est называет или оценивает предмет («Это хорошее кафе / Это здорово»). Помни контраст в отрицании: после il n’y a pas ставится de, а после ce n’est pas артикль сохраняется!',
+          examples: [
+            { fr: 'Il y a un bon café ici.', phonetic: '[илья ён бон кафе иси]', note: 'Здесь есть хорошее кафе' },
+            { fr: 'Il n’y a pas de problème.', phonetic: '[иль нья па дё проблэм]', note: 'Нет проблем (un → de)' },
+            { fr: 'C’est un très bon café · Ce n’est pas un problème.', phonetic: '[сэ тён трэ бон кафе]', note: 'С être артикль un остаётся!' },
+          ],
+        },
+        {
+          id: 'l6-t2',
+          kind: 'theory',
+          title: 'Универсальный вопрос: Est-ce que … ?',
+          body: 'Если поставить «Est-ce que» (перед гласной «Est-ce qu’») в начало любого утверждения, порядок слов вообще не меняется — и сразу получается грамотный нейтральный вопрос.',
+          examples: [
+            { fr: 'Tu habites à Tbilissi → Est-ce que tu habites à Tbilissi ?', phonetic: '[эс кё тю абит а тбилиси]', note: 'Нейтральный вежливый вопрос' },
+            { fr: 'Il y a du café → Est-ce qu’il y a du café ?', phonetic: '[эс килья дю кафе]', note: 'Перед гласной que → qu’' },
+          ],
+        },
+        {
+          id: 'l6-story1',
+          kind: 'story',
+          title: 'Un samedi à Tbilissi',
+          subtitle: 'Послушай историю целиком или по фразам. Тап по строке покажет перевод, затем ответь на 2 вопроса.',
+          sentences: [
+            { fr: 'Samedi matin, Denis est à Tbilissi.', ru: 'В субботу утром Денис в Тбилиси.' },
+            { fr: 'Il n’a pas de voiture, mais il habite près d’un petit café.', ru: 'У него нет машины, но он живёт рядом с маленьким кафе.' },
+            { fr: 'Dans ce café, il y a du très bon café et des gâteaux chauds.', ru: 'В этом кафе есть очень хороший кофе и горячие пирожные.' },
+            { fr: 'Les amis de Denis arrivent à dix heures.', ru: 'Друзья Дениса приходят в десять часов.' },
+            { fr: 'Ils parlent lentement et ils mangent beaucoup de gâteaux.', ru: 'Они говорят не спеша и едят много пирожных.' },
+            { fr: '— Est-ce qu’on va au restaurant ce soir ? demande Camille.', ru: '— Мы идём сегодня вечером в ресторан? — спрашивает Камиль.' },
+            { fr: '— Oui, c’est une très bonne idée ! répond Denis.', ru: '— Да, это отличная идея! — отвечает Денис.' },
+          ],
+          questions: [
+            {
+              prompt: 'Как Денис добирается до кафе?',
+              options: ['Едет на своей машине', 'Оно рядом с его домом, машины у него нет', 'Он идёт туда вечером с Камиль'],
+              answerIndex: 1,
+            },
+            {
+              prompt: 'Что друзья планируют делать вечером?',
+              options: ['Пойти в библиотеку', 'Остаться в том же кафе', 'Пойти в ресторан'],
+              answerIndex: 2,
+            },
+          ],
+        },
+        {
+          id: 'l6-e1',
+          kind: 'choice',
+          prompt: 'Контраст отрицаний! Выбери верную пару:',
+          options: [
+            'Il n’y a pas un problème · Ce n’est pas de problème',
+            'Il n’y a pas de problème · Ce n’est pas un problème',
+            'Il n’y a pas problème · Ce n’est pas problème',
+          ],
+          answerIndex: 1,
+          correctAnswer: 'Il n’y a pas de problème · Ce n’est pas un problème',
+        },
+        {
+          id: 'l6-e2',
+          kind: 'tile_build',
+          prompt: 'Собери вопрос: «Здесь есть хорошее кафе?»',
+          tiles: ['est-ce', 'qu’il', 'y', 'a', 'un', 'bon', 'café', 'ici', 'c’est', 'que'],
+          accepted: ["Est-ce qu'il y a un bon café ici"],
+          audio: 'Est-ce qu’il y a un bon café ici ?',
+        },
+        {
+          id: 'l6-e3',
+          kind: 'dictation',
+          prompt: 'Аудио-диктант: послушай и напечатай фразу',
+          hintRu: 'Обрати внимание на акцент è в très и é в café',
+          accepted: ["C'est un très bon café"],
+          audio: 'C’est un très bon café',
+        },
+        {
+          id: 'l6-e4',
+          kind: 'type_recall',
+          prompt: 'Напечатай по-французски: «Нет проблем» (через il n’y a pas)',
+          hintRu: 'Не забудь è в problème и правило de',
+          accepted: ["Il n'y a pas de problème"],
+          audio: 'Il n’y a pas de problème',
+        },
+        {
+          id: 'l6-s1',
+          kind: 'shadowing',
+          prompt: 'Повтори естественный вопрос прохожему вслух',
+          phrase: 'Excusez-moi, est-ce qu’il y a un bon café ici ?',
+          phonetic: '[экскюзэ-муа, эс килья ён бон кафе иси ?]',
+          translation: 'Извините, здесь есть хорошее кафе?',
+          tip: '«est-ce qu’il y a» звучит слитно как одно короткое слово [эс-килья].',
+          audio: 'Excusez-moi, est-ce qu’il y a un bon café ici ?',
+        },
+        {
+          id: 'l6-mix1',
+          kind: 'tap_silent',
+          interleaved: true,
+          prompt: 'Смешанная проверка (Урок 1): отметь ВСЕ немые буквы в глаголе «habitent» (они живут)',
+          word: 'habitent',
+          translation: 'они живут',
+          audio: 'Ils habitent à Tbilissi',
+          silentIndices: [0, 5, 6, 7],
+          correctAnswer: 'h, e, n, t',
+        },
+        {
+          id: 'l6-fw1',
+          kind: 'free_write',
+          prompt: 'Твоя мини-зарисовка для разбора: опиши в 2–3 фразах своё любимое место или район',
+          hintRu: 'Попробуй включить il y a, c’est и хотя бы одно отрицание (il n’y a pas de… или je n’ai pas de…).',
+          checklist: ['Конструкция il y a', 'Оценка через c’est', 'Одно отрицание по правилу'],
+          sampleModel: 'À Tbilissi, il y a beaucoup de petits cafés. C’est très calme et il n’y a pas de problème pour travailler.',
+          sampleRu: 'В Тбилиси много маленьких кафе. Здесь очень спокойно и нет проблем поработать.',
+        },
+      ],
+      suggestedCards: [
+        {
+          kind: 'ru_fr',
+          front: { primary: 'Нет проблем', subtitle: 'Через il y a' },
+          back: { primary: 'Il n’y a pas de problème', note: 'Отрицание от il y a → il n’y a pas de.' },
+          tts_text: 'Il n’y a pas de problème',
+          tags: ['A1', 'фраза'],
+        },
+        {
+          kind: 'cloze',
+          front: { primary: '___ il y a un bon café ici ?', subtitle: 'Универсальный вопрос' },
+          back: { primary: "Est-ce qu'", note: 'Перед гласной (il) пишем Est-ce qu’.' },
+          tts_text: 'Est-ce qu’il y a un bon café ici ?',
+          tags: ['A1', 'вопросы'],
+        },
+        {
+          kind: 'fr_ru',
+          front: { primary: 'C’est une très bonne idée !', subtitle: 'Живая реакция' },
+          back: { primary: 'Это отличная идея!', note: 'bonne — женский род от bon (nn отменяет носовой!).' },
+          tts_text: 'C’est une très bonne idée !',
+          tags: ['A1', 'фраза'],
+        },
+      ],
+    },
+  },
 ];
 
-// Initial FSRS deck seeded directly from Denis's diagnostic (includes all 5 card kinds)
 const NOW_ISO = new Date().toISOString();
 
-export const SEED_CARDS = [
+export const SEED_CARDS: Card[] = [
   {
     id: '22222222-2222-4222-8222-000000000001',
     card_key: 'pronunciation:ils mangent',

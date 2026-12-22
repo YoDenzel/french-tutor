@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
+import { Sparkles } from 'lucide-vue-next';
 import type { BranchCode, Lesson, Skill } from '../types';
+import { aiGenerateLesson, isAiAvailable } from '../lib/ai';
+import { db } from '../lib/db';
 import { LEVEL_WORDS } from '../lib/seed';
 import { formatDateShort, pluralLessons, useTutorStore } from '../composables/useTutorStore';
 import MasteryMeter from './MasteryMeter.vue';
@@ -15,10 +18,14 @@ const {
   getLessonProgress,
   getLessonStatusMeta,
   startLesson,
+  openDebrief,
+  refreshSnap,
+  showToast,
 } = useTutorStore();
 
 const mobileSkillOpen = ref(true);
 const openDebriefs = reactive<Record<string, boolean>>({});
+const generatingNext = ref(false);
 
 const romans = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
@@ -103,6 +110,26 @@ function statusTagClass(l: Lesson): string {
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
+
+async function generateAdaptiveLesson() {
+  if (generatingNext.value) return;
+  if (!isAiAvailable()) {
+    showToast('Войди в облачный аккаунт, чтобы собирать персональные уроки');
+    return;
+  }
+  generatingNext.value = true;
+  try {
+    const { lesson } = await aiGenerateLesson({ subskillId: activeSkill.value?.id });
+    await db.upsertLessonLocal(lesson);
+    await refreshSnap();
+    showToast(`Собран новый урок: «${lesson.title}»`);
+    startLesson(lesson.id);
+  } catch (err: unknown) {
+    showToast((err as Error)?.message || 'Не удалось собрать урок');
+  } finally {
+    generatingNext.value = false;
+  }
+}
 </script>
 
 <template>
@@ -120,7 +147,10 @@ function pad2(n: number): string {
           </p>
           <h1 class="display-title">Путь</h1>
         </div>
-        <span class="subtle" style="font-size: 0.84rem">цель уровня: 4 из 5</span>
+        <button class="btn btn-sm" type="button" :disabled="generatingNext" @click="generateAdaptiveLesson">
+          <Sparkles :size="14" />
+          {{ generatingNext ? 'Собираю урок…' : 'Собрать следующий урок' }}
+        </button>
       </div>
 
       <!-- Editorial Chapter Tabs -->
@@ -199,6 +229,14 @@ function pad2(n: number): string {
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end">
+              <button
+                v-if="l.status === 'completed' && !l.debriefed_at"
+                class="btn btn-sm"
+                type="button"
+                @click="openDebrief(l.id)"
+              >
+                Разобрать
+              </button>
               <button
                 v-if="l.debrief_md"
                 class="btn btn-ghost btn-sm"

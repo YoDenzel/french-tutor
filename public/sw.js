@@ -1,4 +1,4 @@
-const CACHE_NAME = 'francais-tutor-v3-cahier-2';
+const CACHE_NAME = 'francais-tutor-v3-cahier-3';
 const TTS_CACHE_NAME = 'francais-tutor-tts-v1';
 const SHELL_ASSETS = [
   './',
@@ -28,7 +28,7 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  // Cache-first for immutable neural French TTS MP3 clips in Supabase Storage
+  // Cache-first for immutable neural French TTS clips (MP3 & WAV) in Supabase Storage
   if (url.hostname.endsWith('.supabase.co') && url.pathname.includes('/storage/v1/object/public/tts/')) {
     event.respondWith(
       caches.open(TTS_CACHE_NAME).then(cache =>
@@ -44,7 +44,7 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Never cache Supabase REST/Auth API calls
+  // Never cache Supabase REST/Auth/Edge Function API calls
   if (url.hostname.endsWith('.supabase.co')) return;
 
   if (url.origin === self.location.origin) {

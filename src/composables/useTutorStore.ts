@@ -2,6 +2,8 @@ import { computed, ref } from 'vue';
 import type { BranchCode, Lesson, Snapshot, TabId } from '../types';
 import { CONFIG } from '../lib/config';
 import { db } from '../lib/db';
+import { aiEnsureTts } from '../lib/ai';
+import { registerRemoteTtsResolver } from '../lib/french';
 
 export interface AskSheetState {
   type: 'ask';
@@ -21,15 +23,23 @@ export interface ToastState {
 }
 
 const win = typeof window !== 'undefined' ? (window as unknown as Record<string, string | undefined>) : {};
+const VALID_TABS: TabId[] = ['today', 'reading', 'scenes', 'cards', 'path'];
+
+function initialTab(): TabId {
+  const candidate = (win.__PREVIEW_TAB || localStorage.getItem('fr-v2-tab') || 'today') as TabId;
+  return VALID_TABS.includes(candidate) ? candidate : 'today';
+}
 
 const snap = ref<Snapshot | null>(null);
-const tab = ref<TabId>((win.__PREVIEW_TAB as TabId) || (localStorage.getItem('fr-v2-tab') as TabId) || 'today');
+const tab = ref<TabId>(initialTab());
 const theme = ref<'light' | 'dark'>('light');
 const selectedBranch = ref<BranchCode>((localStorage.getItem('fr-v2-branch') as BranchCode) || 'A1');
 const selectedSkillId = ref<string>(localStorage.getItem('fr-v2-skill') || 'a1-reading');
 
 const activeLesson = ref<{ lessonId: string; initialStep: number } | null>(null);
+const activeDebriefLessonId = ref<string | null>(null);
 const reviewActive = ref(false);
+const diagnosticActive = ref(false);
 const sheet = ref<SheetState>(null);
 
 const toast = ref<ToastState>({ visible: false, text: '', actionLabel: null, onAction: null });
@@ -67,6 +77,8 @@ export function useTutorStore() {
     reviewsPerDay: snap.value?.meta?.reviewsPerDay ?? CONFIG.DEFAULT_DAILY_REVIEW_LIMIT,
   }));
 
+  const learnerName = computed(() => snap.value?.profile?.display_name || CONFIG.LEARNER_NAME);
+
   function applyTheme(next: 'light' | 'dark') {
     theme.value = next;
     document.documentElement.dataset.theme = next;
@@ -102,7 +114,7 @@ export function useTutorStore() {
     localStorage.setItem('fr-v2-skill', skillId);
   }
 
-  function showToast(text: string, actionLabel: string | null = null, onAction: (() => void) | null = null, durationMs = 2600) {
+  function showToast(text: string, actionLabel: string | null = null, onAction: (() => void) | null = null, durationMs = 2800) {
     if (toastTimer) clearTimeout(toastTimer);
     toast.value = { visible: true, text, actionLabel, onAction };
     toastTimer = setTimeout(() => {
@@ -166,6 +178,8 @@ export function useTutorStore() {
       }
     }
     reviewActive.value = false;
+    activeDebriefLessonId.value = null;
+    diagnosticActive.value = false;
     activeLesson.value = { lessonId: lesson.id, initialStep };
     if (initialStep > 0) {
       showToast(`Продолжаем с шага ${initialStep + 1} из ${steps.length}`);
@@ -176,13 +190,38 @@ export function useTutorStore() {
     activeLesson.value = null;
   }
 
+  function openDebrief(lessonId: string) {
+    activeLesson.value = null;
+    reviewActive.value = false;
+    diagnosticActive.value = false;
+    activeDebriefLessonId.value = lessonId;
+  }
+
+  function closeDebrief() {
+    activeDebriefLessonId.value = null;
+  }
+
   function startReview() {
     activeLesson.value = null;
+    activeDebriefLessonId.value = null;
+    diagnosticActive.value = false;
     reviewActive.value = true;
   }
 
   function closeReview() {
     reviewActive.value = false;
+  }
+
+  function openDiagnostic() {
+    sheet.value = null;
+    activeLesson.value = null;
+    activeDebriefLessonId.value = null;
+    reviewActive.value = false;
+    diagnosticActive.value = true;
+  }
+
+  function closeDiagnostic() {
+    diagnosticActive.value = false;
   }
 
   function openAsk(params: Omit<AskSheetState, 'type'>) {
@@ -205,6 +244,10 @@ export function useTutorStore() {
     if (booted) return;
     booted = true;
     initTheme();
+    registerRemoteTtsResolver(async text => {
+      const res = await aiEnsureTts(text);
+      return { url: res.url };
+    });
     await db.init();
     await refreshSnap();
     db.onChange(() => {
@@ -217,10 +260,13 @@ export function useTutorStore() {
     tab,
     theme,
     limits,
+    learnerName,
     selectedBranch,
     selectedSkillId,
     activeLesson,
+    activeDebriefLessonId,
     reviewActive,
+    diagnosticActive,
     sheet,
     toast,
     boot,
@@ -235,8 +281,12 @@ export function useTutorStore() {
     getLessonStatusMeta,
     startLesson,
     closeLesson,
+    openDebrief,
+    closeDebrief,
     startReview,
     closeReview,
+    openDiagnostic,
+    closeDiagnostic,
     openAsk,
     openAddCard,
     openSettings,

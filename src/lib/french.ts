@@ -119,11 +119,18 @@ export function gradeFrenchInput(userInput: string, acceptedList: string[] | str
   return { verdict: 'wrong', matchedExpected: list[0] || '', diffHtml: escapeHtml(list[0] || '') };
 }
 
-// --- Native French Neural TTS (Supabase Storage MP3) + strict French Web Speech fallback ---
+// --- Native French Neural TTS (Supabase Storage MP3/WAV + on-demand Gemini TTS + Web Speech fallback) ---
 
 export const speechSupported = typeof window !== 'undefined' && (typeof Audio !== 'undefined' || 'speechSynthesis' in window);
 
-// MUST STAY BYTE-FOR-BYTE IDENTICAL WITH scripts/generate-tts.mjs
+type TtsResolver = (text: string) => Promise<{ url: string }>;
+let remoteTtsResolver: TtsResolver | null = null;
+
+export function registerRemoteTtsResolver(fn: TtsResolver): void {
+  remoteTtsResolver = fn;
+}
+
+// MUST STAY BYTE-FOR-BYTE IDENTICAL WITH scripts/generate-tts.mjs & supabase/functions/tutor-ai/index.ts
 export function cleanTtsText(text: string): string {
   return String(text ?? '')
     .replace(/\s*\(\d+\)/g, '')
@@ -147,14 +154,18 @@ export function ttsClipKey(rawText: string): string {
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-function getNeuralClipUrl(rawText: string): string | null {
+function getNeuralClipUrl(rawText: string, ext: 'mp3' | 'wav' = 'mp3'): string | null {
   if (!CONFIG.SUPABASE_URL) return null;
   const key = ttsClipKey(rawText);
-  return `${CONFIG.SUPABASE_URL}/storage/v1/object/public/tts/${key}.mp3`;
+  return `${CONFIG.SUPABASE_URL}/storage/v1/object/public/tts/${key}.${ext}`;
 }
 
 let activeAudio: HTMLAudioElement | null = null;
-const missingClipKeys = new Set<string>();
+let speakSeq = 0;
+const missingMp3Keys = new Set<string>();
+const missingWavKeys = new Set<string>();
+const resolvedUrls = new Map<string, string>();
+const failedRemoteKeys = new Set<string>();
 let cachedVoice: SpeechSynthesisVoice | null = null;
 
 function normLang(lang: string | undefined): string {
@@ -169,7 +180,6 @@ function pickBestFrenchVoice(): SpeechSynthesisVoice | null {
   const frFrance = voices.filter(v => normLang(v.lang) === 'fr-fr');
   const frAny = voices.filter(v => normLang(v.lang).startsWith('fr'));
 
-  // Prefer natural French (France) voices first
   const preferred = ['Google français', 'Denise', 'Henri', 'Audrey', 'Aurélie', 'Thomas', 'Amélie'];
   for (const name of preferred) {
     const hit = frFrance.find(v => v.name.includes(name)) || frAny.find(v => v.name.includes(name));
@@ -203,7 +213,6 @@ function speakWithWebSpeech(clean: string, rate: number, onEnd?: () => void): bo
       synth.speak(u);
     };
 
-    // Avoid Chrome macOS bug where cancel() + synchronous speak() drops voice selection
     if (wasBusy) setTimeout(run, 25);
     else run();
     return true;
@@ -213,6 +222,7 @@ function speakWithWebSpeech(clean: string, rate: number, onEnd?: () => void): bo
 }
 
 export function stopSpeaking(): void {
+  speakSeq += 1;
   if (activeAudio) {
     try {
       activeAudio.pause();
@@ -231,48 +241,109 @@ export function stopSpeaking(): void {
   }
 }
 
+function playAudioUrl(url: string, rate: number, seq: number, onFail: () => void, onEnd?: () => void): void {
+  if (seq !== speakSeq || typeof Audio === 'undefined') return;
+  const audio = new Audio(url);
+  audio.preload = 'auto';
+  audio.playbackRate = rate < 0.85 ? Math.max(0.65, rate) : 1.0;
+  if ('preservesPitch' in audio) {
+    (audio as HTMLAudioElement & { preservesPitch: boolean }).preservesPitch = true;
+  }
+  activeAudio = audio;
+
+  let failed = false;
+  const failOnce = () => {
+    if (failed) return;
+    failed = true;
+    if (activeAudio === audio) activeAudio = null;
+    if (seq === speakSeq) onFail();
+  };
+
+  audio.onerror = failOnce;
+  if (onEnd) {
+    audio.onended = () => {
+      if (activeAudio === audio) activeAudio = null;
+      if (seq === speakSeq) onEnd();
+    };
+  }
+
+  const p = audio.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch(() => failOnce());
+  }
+}
+
 export function speakFrench(text: string, rate = 0.94, onEnd?: () => void): boolean {
   const clean = cleanTtsText(text);
   if (!clean) return false;
 
   stopSpeaking();
-
+  const seq = speakSeq;
   const key = ttsClipKey(text);
-  const clipUrl = !missingClipKeys.has(key) ? getNeuralClipUrl(text) : null;
 
-  if (clipUrl && typeof Audio !== 'undefined') {
-    const audio = new Audio(clipUrl);
-    audio.preload = 'auto';
-    // Normal speed = 1.0 (neural voice already speaks naturally); slow button passes ~0.68-0.75
-    audio.playbackRate = rate < 0.85 ? Math.max(0.65, rate) : 1.0;
-    if ('preservesPitch' in audio) {
-      (audio as HTMLAudioElement & { preservesPitch: boolean }).preservesPitch = true;
-    }
-    activeAudio = audio;
-
-    let fellBack = false;
-    const fallback = () => {
-      if (fellBack) return;
-      fellBack = true;
-      missingClipKeys.add(key);
-      if (activeAudio === audio) activeAudio = null;
+  const tryRemoteOrFallback = () => {
+    if (remoteTtsResolver && !failedRemoteKeys.has(key) && typeof navigator !== 'undefined' && navigator.onLine) {
+      remoteTtsResolver(clean)
+        .then(({ url }) => {
+          if (!url) throw new Error('No TTS url');
+          resolvedUrls.set(key, url);
+          missingWavKeys.delete(key);
+          playAudioUrl(url, rate, seq, () => speakWithWebSpeech(clean, rate, onEnd), onEnd);
+        })
+        .catch(() => {
+          failedRemoteKeys.add(key);
+          if (seq === speakSeq) speakWithWebSpeech(clean, rate, onEnd);
+        });
+    } else {
       speakWithWebSpeech(clean, rate, onEnd);
-    };
-
-    audio.onerror = fallback;
-    if (onEnd) {
-      audio.onended = () => {
-        if (activeAudio === audio) activeAudio = null;
-        onEnd();
-      };
     }
+  };
 
-    const playPromise = audio.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => fallback());
+  const tryWav = () => {
+    const wavUrl = !missingWavKeys.has(key) ? getNeuralClipUrl(text, 'wav') : null;
+    if (wavUrl && typeof Audio !== 'undefined') {
+      playAudioUrl(
+        wavUrl,
+        rate,
+        seq,
+        () => {
+          missingWavKeys.add(key);
+          tryRemoteOrFallback();
+        },
+        onEnd,
+      );
+    } else {
+      tryRemoteOrFallback();
     }
+  };
+
+  // 1. Known resolved URL in memory
+  const known = resolvedUrls.get(key);
+  if (known && typeof Audio !== 'undefined') {
+    playAudioUrl(known, rate, seq, () => {
+      resolvedUrls.delete(key);
+      speakWithWebSpeech(clean, rate, onEnd);
+    }, onEnd);
     return true;
   }
 
-  return speakWithWebSpeech(clean, rate, onEnd);
+  // 2. Try pre-generated studio MP3 synchronously (preserves iOS Safari tap gesture)
+  const mp3Url = !missingMp3Keys.has(key) ? getNeuralClipUrl(text, 'mp3') : null;
+  if (mp3Url && typeof Audio !== 'undefined') {
+    playAudioUrl(
+      mp3Url,
+      rate,
+      seq,
+      () => {
+        missingMp3Keys.add(key);
+        tryWav();
+      },
+      onEnd,
+    );
+    return true;
+  }
+
+  // 3. Try cached Gemini WAV -> on-demand Gemini TTS -> Web Speech
+  tryWav();
+  return true;
 }

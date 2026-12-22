@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { PHRASES_OF_DAY, SEED_CARDS, SEED_LESSONS } from '../src/lib/seed.ts';
+import { DIAGNOSTIC_PROBES, SCENE_PRESETS, SEED_READINGS } from '../src/lib/livingSeed.ts';
 
 const execFileAsync = promisify(execFile);
 const VOICE = process.env.FRENCH_TTS_VOICE || 'fr-FR-DeniseNeural';
@@ -110,6 +111,19 @@ const rawSet = new Set();
 for (const p of PHRASES_OF_DAY) rawSet.add(p.fr);
 for (const c of SEED_CARDS) if (c.tts_text) rawSet.add(c.tts_text);
 for (const l of SEED_LESSONS) collectFromLesson(l, rawSet);
+for (const r of SEED_READINGS) {
+  for (const s of r.body?.sentences || []) if (s.fr) rawSet.add(s.fr);
+  for (const entry of Object.values(r.body?.glossary || {})) {
+    if (entry?.lemma) rawSet.add(entry.lemma);
+  }
+}
+for (const sc of SCENE_PRESETS) {
+  if (sc.openerFr) rawSet.add(sc.openerFr);
+  for (const h of sc.openerHints || []) if (h) rawSet.add(h);
+}
+for (const dp of DIAGNOSTIC_PROBES) {
+  if (dp.audio) rawSet.add(dp.audio);
+}
 
 // Also fetch any agent-generated lessons & cards currently in Supabase
 const [liveLessonsRes, liveCardsRes] = await Promise.all([

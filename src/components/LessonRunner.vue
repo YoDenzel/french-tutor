@@ -20,7 +20,7 @@ const props = defineProps<{
   initialStep: number;
 }>();
 
-const { snap, closeLesson, refreshSnap, openAsk, showToast, setTab } = useTutorStore();
+const { snap, closeLesson, openDebrief, refreshSnap, openAsk, showToast, setTab } = useTutorStore();
 
 const lesson = computed(() => snap.value?.lessons.find(l => l.id === props.lessonId) ?? null);
 const steps = computed(() => lesson.value?.body?.steps || []);
@@ -483,6 +483,12 @@ async function addSelectedSuggestedCards() {
   showToast(added ? `Добавлено карточек: ${added}` : 'Эти карточки уже есть в колоде');
 }
 
+function openLiveDebrief() {
+  if (!lesson.value) return;
+  cleanupAudio();
+  openDebrief(lesson.value.id);
+}
+
 function finishToToday() {
   cleanupAudio();
   closeLesson();
@@ -530,8 +536,7 @@ const needsCheckButton = computed(() => {
           <h2 class="display-h2">{{ lesson.title }}</h2>
           <p class="muted" style="margin-top: 8px">
             <template v-if="snap?.mode === 'cloud'">
-              Все попытки, свободные фразы и вопросы сохранены в базе. Напиши тутору в чате
-              <strong>«обсудим урок»</strong>.
+              Все попытки, свободные фразы и вопросы сохранены. Можно сразу открыть живой разбор на полях с тьютором.
             </template>
             <template v-else>Прогресс сохранён локально в IndexedDB.</template>
           </p>
@@ -966,9 +971,24 @@ const needsCheckButton = computed(() => {
     </div>
 
     <div v-if="isSummary || step?.kind === 'theory' || stepResult || needsCheckButton" class="focus-footer">
-      <button v-if="isSummary" class="btn btn-primary btn-full" type="button" @click="finishToToday">
-        На главный экран
-      </button>
+      <div v-if="isSummary" class="stack" style="gap: 8px">
+        <button
+          v-if="snap?.mode === 'cloud'"
+          class="btn btn-primary btn-full"
+          type="button"
+          @click="openLiveDebrief"
+        >
+          Разобрать урок с тьютором
+        </button>
+        <button
+          class="btn btn-full"
+          :class="{ 'btn-primary': snap?.mode !== 'cloud' }"
+          type="button"
+          @click="finishToToday"
+        >
+          На главный экран
+        </button>
+      </div>
       <button v-else-if="step?.kind === 'theory' || stepResult" class="btn btn-primary btn-full" type="button" @click="nextStep">
         Дальше
       </button>

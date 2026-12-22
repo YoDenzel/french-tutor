@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { Sparkles } from 'lucide-vue-next';
 import type { Lesson, Skill } from '../types';
+import { aiGenerateLesson, isAiAvailable } from '../lib/ai';
+import { db } from '../lib/db';
 import { LEVEL_WORDS } from '../lib/seed';
 import { useTutorStore } from '../composables/useTutorStore';
 import MasteryMeter from './MasteryMeter.vue';
@@ -11,7 +14,9 @@ const props = defineProps<{
   inlineMobile?: boolean;
 }>();
 
-const { getLessonProgress, getLessonStatusMeta, startLesson } = useTutorStore();
+const { getLessonProgress, getLessonStatusMeta, startLesson, openDebrief, refreshSnap, showToast } = useTutorStore();
+
+const generating = ref(false);
 
 const levelWord = computed(() => LEVEL_WORDS[props.skill.level] || '');
 const nextLevel = computed(() => Math.min(5, props.skill.level + 1));
@@ -32,6 +37,26 @@ function statusTagClass(l: Lesson): string {
   if (cls === 'is-sage') return 'is-sage';
   if (cls === 'is-ochre') return 'is-ochre';
   return '';
+}
+
+async function generateForSkill() {
+  if (generating.value) return;
+  if (!isAiAvailable()) {
+    showToast('Войди в облачный аккаунт, чтобы собирать персональные уроки');
+    return;
+  }
+  generating.value = true;
+  try {
+    const { lesson } = await aiGenerateLesson({ subskillId: props.skill.id });
+    await db.upsertLessonLocal(lesson);
+    await refreshSnap();
+    showToast(`Собран урок: «${lesson.title}»`);
+    startLesson(lesson.id);
+  } catch (err: unknown) {
+    showToast((err as Error)?.message || 'Не удалось собрать урок');
+  } finally {
+    generating.value = false;
+  }
 }
 </script>
 
@@ -64,7 +89,13 @@ function statusTagClass(l: Lesson): string {
 
     <!-- Linked Lessons -->
     <div class="inspector-section">
-      <div class="inspector-label">Уроки по разделу</div>
+      <div class="row-between">
+        <div class="inspector-label">Уроки по разделу</div>
+        <button class="text-action is-accent" type="button" :disabled="generating" @click="generateForSkill">
+          <Sparkles :size="14" />
+          {{ generating ? 'Собираю урок…' : 'Собрать урок' }}
+        </button>
+      </div>
       <div v-if="lessons.length">
         <div v-for="l in lessons" :key="l.id" class="lesson-inline-row">
           <div class="row-between" style="align-items: flex-start">
@@ -78,7 +109,15 @@ function statusTagClass(l: Lesson): string {
                 <span>~{{ l.duration_min }} мин · {{ l.body?.steps?.length || 0 }} шагов</span>
               </div>
             </div>
-            <div style="display: flex; gap: 6px; flex-shrink: 0">
+            <div style="display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end">
+              <button
+                v-if="l.status === 'completed' && !l.debriefed_at"
+                class="btn btn-sm"
+                type="button"
+                @click="openDebrief(l.id)"
+              >
+                Разобрать
+              </button>
               <button
                 v-if="getLessonProgress(l).inProgress"
                 class="btn btn-ghost btn-sm"
@@ -106,11 +145,11 @@ function statusTagClass(l: Lesson): string {
         </div>
       </div>
       <p v-else class="muted" style="margin: 0; font-size: 0.88rem">
-        Урок по этому разделу тутор соберёт адаптивно после разбора текущих тем — или попроси в чате открыть его раньше.
+        По этому разделу ещё нет уроков. Нажми «Собрать урок» — тьютор составит его под твой уровень и текущие пробелы.
       </p>
     </div>
 
-    <!-- Gaps & Evidence (side-by-side on wider viewports) -->
+    <!-- Gaps & Evidence -->
     <div v-if="skill.gaps?.length || skill.evidence?.length" class="inspector-section">
       <div class="two-col-notes">
         <div v-if="skill.gaps?.length" class="stack" style="gap: 8px">

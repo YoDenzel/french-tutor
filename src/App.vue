@@ -4,10 +4,14 @@ import type { TabId } from './types';
 import { useTutorStore } from './composables/useTutorStore';
 import AuthView from './components/AuthView.vue';
 import TodayView from './components/TodayView.vue';
+import ReadingView from './components/ReadingView.vue';
+import ScenesView from './components/ScenesView.vue';
 import CardsView from './components/CardsView.vue';
 import PathView from './components/PathView.vue';
 import LessonRunner from './components/LessonRunner.vue';
+import DebriefRunner from './components/DebriefRunner.vue';
 import ReviewRunner from './components/ReviewRunner.vue';
+import DiagnosticRunner from './components/DiagnosticRunner.vue';
 import ModalsLayer from './components/ModalsLayer.vue';
 
 const {
@@ -15,7 +19,9 @@ const {
   tab,
   theme,
   activeLesson,
+  activeDebriefLessonId,
   reviewActive,
+  diagnosticActive,
   toast,
   boot,
   setTab,
@@ -30,6 +36,8 @@ onMounted(() => {
 
 const navItems: Array<{ id: TabId; label: string }> = [
   { id: 'today', label: 'Сегодня' },
+  { id: 'reading', label: 'Чтение' },
+  { id: 'scenes', label: 'Сцены' },
   { id: 'cards', label: 'Карточки' },
   { id: 'path', label: 'Путь' },
 ];
@@ -56,7 +64,15 @@ const syncLabel = computed(() => {
       :initial-step="activeLesson.initialStep"
     />
 
+    <DebriefRunner
+      v-else-if="activeDebriefLessonId"
+      :key="activeDebriefLessonId"
+      :lesson-id="activeDebriefLessonId"
+    />
+
     <ReviewRunner v-else-if="reviewActive" />
+
+    <DiagnosticRunner v-else-if="diagnosticActive" />
 
     <div v-else class="page-sheet">
       <header class="masthead">
@@ -88,6 +104,8 @@ const syncLabel = computed(() => {
 
       <main class="page-body">
         <TodayView v-if="tab === 'today'" />
+        <ReadingView v-else-if="tab === 'reading'" />
+        <ScenesView v-else-if="tab === 'scenes'" />
         <CardsView v-else-if="tab === 'cards'" />
         <PathView v-else />
       </main>

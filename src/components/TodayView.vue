@@ -1,13 +1,29 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Volume2 } from 'lucide-vue-next';
-import { CONFIG } from '../lib/config';
+import { computed, ref } from 'vue';
+import { BookOpen, MessagesSquare, Sparkles, Volume2 } from 'lucide-vue-next';
+import { aiGenerateLesson, isAiAvailable } from '../lib/ai';
+import { db } from '../lib/db';
+import { SCENE_PRESETS } from '../lib/livingSeed';
 import { PHRASES_OF_DAY } from '../lib/seed';
 import { speakFrench, speechSupported } from '../lib/french';
 import { buildDailyQueue, buildWeekActivity } from '../lib/srs';
 import { formatDateShort, pluralCards, useTutorStore } from '../composables/useTutorStore';
 
-const { snap, limits, getLessonProgress, startLesson, startReview, setTab, showToast } = useTutorStore();
+const {
+  snap,
+  limits,
+  learnerName,
+  getLessonProgress,
+  startLesson,
+  openDebrief,
+  openDiagnostic,
+  startReview,
+  setTab,
+  refreshSnap,
+  showToast,
+} = useTutorStore();
+
+const generatingLesson = ref(false);
 
 const daily = computed(() =>
   snap.value ? buildDailyQueue(snap.value.cards, snap.value.reviews, limits.value) : null,
@@ -42,6 +58,18 @@ const recSkill = computed(() => {
   return snap.value.skills.find(s => s.id === recommendedLesson.value!.subskill_id) ?? null;
 });
 
+const nextReading = computed(() => {
+  const list = snap.value?.readings || [];
+  return list.find(r => !r.completed_at) || list[0] || null;
+});
+
+const activeOrNextScene = computed(() => {
+  const active = (snap.value?.scenes || []).find(s => s.status === 'active');
+  if (active) return { title: active.title, sub: `${active.level} · в процессе`, active: true };
+  const preset = SCENE_PRESETS[0];
+  return { title: preset.title, sub: `${preset.level} · 5 реплик с ${preset.partner_name}`, active: false };
+});
+
 const openQuestions = computed(() => snap.value?.questions.filter(q => q.status === 'open') ?? []);
 
 const a1Pct = computed(() => {
@@ -58,26 +86,24 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function copyLocalDebrief() {
-  if (!snap.value || !pendingDebrief.value) return;
-  const lesson = pendingDebrief.value;
-  const attempts = snap.value.attempts.filter(a => a.lesson_id === lesson.id);
-  const qs = snap.value.questions.filter(q => q.lesson_id === lesson.id && q.status === 'open');
-  const wrong = attempts.filter(a => a.verdict !== 'correct');
-  const lines = [
-    `Закончил урок «${lesson.title}» (${lesson.slug}).`,
-    `Попыток: ${attempts.length}, с ошибками/акцентами/разбором: ${wrong.length}.`,
-  ];
-  if (wrong.length) {
-    lines.push('', 'Где запнулся / свободный ответ:');
-    wrong.forEach(w => lines.push(`- ${String(w.prompt_snapshot?.prompt || w.step_id)}: «${w.answer}» (${w.kind})`));
+async function generateNextLesson() {
+  if (generatingLesson.value) return;
+  if (!isAiAvailable()) {
+    showToast('Войди в облачный аккаунт, чтобы собирать персональные уроки');
+    return;
   }
-  if (qs.length) {
-    lines.push('', 'Вопросы:');
-    qs.forEach((q, i) => lines.push(`${i + 1}. ${q.text}`));
+  generatingLesson.value = true;
+  try {
+    const { lesson } = await aiGenerateLesson();
+    await db.upsertLessonLocal(lesson);
+    await refreshSnap();
+    showToast(`Собран новый урок: «${lesson.title}»`);
+    startLesson(lesson.id);
+  } catch (err: unknown) {
+    showToast((err as Error)?.message || 'Не удалось собрать урок');
+  } finally {
+    generatingLesson.value = false;
   }
-  lines.push('', 'Давай обсудим урок по socratic-tutor.');
-  navigator.clipboard?.writeText(lines.join('\n')).then(() => showToast('Отчёт скопирован'));
 }
 </script>
 
@@ -88,7 +114,7 @@ function copyLocalDebrief() {
       <!-- Lead Column -->
       <div class="broadsheet-lead">
         <div class="meta-line">
-          <span>Bonjour, {{ CONFIG.LEARNER_NAME }}</span>
+          <span>Bonjour, {{ learnerName }}</span>
           <span>·</span>
           <span>{{ daily.totalPending ? `Очередь FSRS · ~${Math.max(2, Math.round(daily.totalPending * 0.35))} мин` : 'Повторения закрыты' }}</span>
         </div>
@@ -162,26 +188,32 @@ function copyLocalDebrief() {
         <template v-else>
           <h1 class="display-title">На сегодня всё закрыто</h1>
           <p class="muted" style="margin: 0; max-width: 48ch">
-            Все карточки повторены, активных уроков нет. Можно заглянуть в «Путь» или повторить сложные фразы в чате.
+            Карточки повторены, все текущие уроки пройдены. Можно собрать новый персональный урок или перейти в «Чтение» и «Сцены».
           </p>
+          <div style="display: flex; gap: 12px; flex-wrap: wrap">
+            <button class="btn btn-primary" type="button" :disabled="generatingLesson" @click="generateNextLesson">
+              <Sparkles :size="15" />
+              {{ generatingLesson ? 'Собираю урок…' : 'Собрать следующий урок' }}
+            </button>
+            <button class="btn" type="button" @click="setTab('scenes')">Открыть сцену</button>
+          </div>
         </template>
       </div>
 
-      <!-- Right Editorial Margin: Tutor Dispatch OR Phrase du jour -->
+      <!-- Right Editorial Margin: Live Debrief Dispatch OR Phrase du jour -->
       <aside class="broadsheet-margin">
         <div v-if="pendingDebrief" class="editorial-note">
-          <span class="ed-tag is-ochre">Ждёт разбора у тутора</span>
+          <span class="ed-tag is-ochre">Ждёт разбора на полях</span>
           <div class="section-heading">«{{ pendingDebrief.title }}»</div>
           <p class="muted" style="margin: 0; font-size: 0.9rem">
-            <template v-if="snap.mode === 'cloud'">
-              Напиши в чате <strong>«обсудим урок»</strong> — тутор сам заберёт попытки{{
-                openQuestions.length ? ` и ${openQuestions.length} вопроса` : ''
-              }}.
-            </template>
-            <template v-else>Скопируй сводку и вставь в чат с тутором.</template>
+            Тьютор разберёт ошибки, свободный ответ{{
+              openQuestions.length ? ` и ${openQuestions.length} вопроса` : ''
+            }}, предложит карточки и обновит карту.
           </p>
-          <div v-if="snap.mode === 'local'">
-            <button class="btn btn-sm" type="button" @click="copyLocalDebrief">Скопировать отчёт</button>
+          <div style="padding-top: 4px">
+            <button class="btn btn-sm" type="button" @click="openDebrief(pendingDebrief.id)">
+              Разобрать с тьютором
+            </button>
           </div>
         </div>
 
@@ -208,10 +240,41 @@ function copyLocalDebrief() {
         </div>
 
         <div v-if="openQuestions.length" class="well stack" style="gap: 6px">
-          <span class="ed-tag is-accent">Открытые вопросы тутору ({{ openQuestions.length }})</span>
+          <span class="ed-tag is-accent">Открытые вопросы ({{ openQuestions.length }})</span>
           <div v-for="q in openQuestions.slice(0, 2)" :key="q.id" style="font-size: 0.86rem">{{ q.text }}</div>
         </div>
       </aside>
+    </section>
+
+    <!-- LIVING PRACTICE STRIP (READING i+1 + 5-TURN SCENES) -->
+    <section class="today-practice-strip" aria-label="Живая практика">
+      <button class="today-practice-item" type="button" @click="setTab('reading')">
+        <div class="row-between">
+          <span class="meta-line"><BookOpen :size="14" /> Чтение i+1</span>
+          <span class="ed-tag is-accent">{{ nextReading?.level || 'A1' }}</span>
+        </div>
+        <div class="fr" style="font-size: 1.24rem; font-weight: 500; line-height: 1.25">
+          {{ nextReading?.title || 'Короткие истории по уровню' }}
+        </div>
+        <div class="muted" style="font-size: 0.86rem">
+          Тап по любому слову — перевод, сноска, озвучка и в колоду.
+        </div>
+      </button>
+
+      <button class="today-practice-item" type="button" @click="setTab('scenes')">
+        <div class="row-between">
+          <span class="meta-line"><MessagesSquare :size="14" /> Сцены · 5 реплик</span>
+          <span class="ed-tag" :class="activeOrNextScene.active ? 'is-accent' : ''">
+            {{ activeOrNextScene.active ? 'продолжить' : 'новая' }}
+          </span>
+        </div>
+        <div style="font-family: var(--font-display); font-size: 1.38rem; font-weight: 600; line-height: 1.18">
+          {{ activeOrNextScene.title }}
+        </div>
+        <div class="muted" style="font-size: 0.86rem">
+          {{ activeOrNextScene.sub }} · правки тьютора на полях после каждой реплики.
+        </div>
+      </button>
     </section>
 
     <!-- LOWER BROADSHEET BAND -->
@@ -250,6 +313,9 @@ function copyLocalDebrief() {
             >
               Начать заново
             </button>
+            <button class="text-action" type="button" :disabled="generatingLesson" @click="generateNextLesson">
+              <Sparkles :size="14" /> {{ generatingLesson ? 'Собираю…' : 'Собрать свой урок' }}
+            </button>
             <button class="text-action" type="button" @click="setTab('path')">
               Все уроки ({{ snap.lessons.length }})
             </button>
@@ -257,7 +323,7 @@ function copyLocalDebrief() {
         </template>
       </div>
 
-      <!-- Week Rhythm + A1 Track Summary -->
+      <!-- Week Rhythm + A1 Track Summary + Diagnostic Prompt -->
       <div class="broadsheet-lower-side stack" style="gap: 22px">
         <div class="stack" style="gap: 10px">
           <div class="row-between">
@@ -278,15 +344,24 @@ function copyLocalDebrief() {
 
         <div class="stack" style="gap: 8px">
           <div class="row-between">
-            <span class="section-heading">Трек A1</span>
+            <span class="section-heading">Трек {{ snap.profile?.cefr_level || 'A1' }}</span>
             <span class="subtle" style="font-size: 0.86rem">{{ a1Pct }}% до цели</span>
           </div>
           <div class="rule-bar">
             <div class="rule-bar-fill" :style="{ width: `${a1Pct}%` }" />
           </div>
-          <p class="subtle" style="margin: 0; font-size: 0.84rem">
-            После прохождения урока напиши в чате «обсудим урок» — тутор разберёт ошибки, свободные фразы и обновит карту.
-          </p>
+          <div class="row-between" style="flex-wrap: wrap; gap: 8px; padding-top: 2px">
+            <span class="subtle" style="font-size: 0.84rem">
+              {{
+                snap.profile?.diagnostic_completed_at
+                  ? `Калибровка от ${formatDateShort(snap.profile.diagnostic_completed_at)}`
+                  : 'Настрой уровень и личные темы за 3 минуты'
+              }}
+            </span>
+            <button class="text-action is-accent" type="button" @click="openDiagnostic">
+              {{ snap.profile?.diagnostic_completed_at ? 'Обновить профиль' : 'Пройти диагностику' }}
+            </button>
+          </div>
         </div>
       </div>
     </section>

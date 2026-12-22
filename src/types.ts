@@ -1,7 +1,8 @@
-export type TabId = 'today' | 'cards' | 'path';
+export type TabId = 'today' | 'reading' | 'scenes' | 'cards' | 'path';
 export type BranchCode = 'A1' | 'A2' | 'B1+';
 export type Verdict = 'correct' | 'near' | 'wrong';
 export type CardKind = 'fr_ru' | 'ru_fr' | 'audio' | 'cloze' | 'pronunciation';
+export type CardSource = 'lesson' | 'debrief' | 'manual' | 'reading' | 'scene' | 'ask' | 'diagnostic';
 export type LessonStatus = 'draft' | 'recommended' | 'active' | 'available' | 'completed' | 'archived';
 
 export interface Skill {
@@ -234,7 +235,7 @@ export interface Card {
   tts_text: string;
   tags: string[];
   subskill_id: string | null;
-  source: 'lesson' | 'debrief' | 'manual';
+  source: CardSource;
   source_ref: string | null;
   due: string;
   stability: number;
@@ -271,6 +272,182 @@ export interface ReviewRecord {
   created_at: string;
 }
 
+// --- Living Cahier: Profile, Readings (i+1), Scenes, Live AI Debrief & Diagnostic ---
+
+export interface LearnerProfile {
+  id?: string;
+  user_id?: string;
+  display_name: string;
+  cefr_level: BranchCode;
+  goal: string;
+  context_note: string;
+  interests: string[];
+  diagnostic_completed_at: string | null;
+  diagnostic_summary: string | null;
+  updated_at: string;
+}
+
+export interface ReadingGlossEntry {
+  lemma: string;
+  pos?: string;
+  ru: string;
+  note?: string;
+}
+
+export interface ReadingStory {
+  id: string;
+  title: string;
+  subtitle: string;
+  level: string;
+  topic: string;
+  body: {
+    sentences: StorySentence[];
+    glossary: Record<string, ReadingGlossEntry>;
+    questions: StoryQuestion[];
+  };
+  completed_at: string | null;
+  score_correct: number | null;
+  score_total: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SceneMarginNote {
+  status: 'natural' | 'polish' | 'fix';
+  naturalFr?: string;
+  explanationRu: string;
+  suggestedCard?: SuggestedCard | null;
+}
+
+export interface SceneMessage {
+  id: string;
+  role: 'partner' | 'user';
+  fr: string;
+  ru?: string;
+  marginNote?: SceneMarginNote | null;
+  hints?: string[];
+  createdAt: string;
+}
+
+export interface SceneSummary {
+  verdictRu: string;
+  strengths: string[];
+  nextFocus: string[];
+  suggestedCards: SuggestedCard[];
+}
+
+export interface SceneSession {
+  id: string;
+  slug: string;
+  title: string;
+  setting: string;
+  partner_name: string;
+  partner_role: string;
+  level: string;
+  max_turns: number;
+  status: 'active' | 'completed';
+  messages: SceneMessage[];
+  summary: SceneSummary | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScenePreset {
+  slug: string;
+  title: string;
+  level: BranchCode;
+  partner_name: string;
+  partner_role: string;
+  setting: string;
+  openerFr: string;
+  openerRu: string;
+  openerHints: string[];
+}
+
+export interface AskTutorResponse {
+  answerMd: string;
+  exampleFr?: string;
+  exampleRu?: string;
+  suggestedCard?: SuggestedCard | null;
+  questionId?: string | null;
+}
+
+export interface DebriefFreeWriteItem {
+  stepId: string;
+  prompt: string;
+  userAnswer: string;
+  praiseRu: string;
+  naturalFr: string;
+  noteRu: string;
+}
+
+export interface DebriefMistakeItem {
+  stepId: string;
+  prompt: string;
+  userAnswer: string;
+  expected: string;
+  tipRu: string;
+}
+
+export interface DebriefQuestionReply {
+  questionId: string;
+  questionText: string;
+  answerMd: string;
+}
+
+export interface DebriefReport {
+  summaryMd: string;
+  freeWriteReviews: DebriefFreeWriteItem[];
+  mistakeNotes: DebriefMistakeItem[];
+  questionReplies: DebriefQuestionReply[];
+  socraticPrompt: {
+    questionRu: string;
+    hintRu?: string;
+    expectedConcept: string;
+  };
+  skillPatch: {
+    id: string;
+    level: number;
+    evidenceAdd: string[];
+    gapsKeep: string[];
+  } | null;
+  suggestedCards: SuggestedCard[];
+}
+
+export interface DebriefReplyCheck {
+  verdict: 'strong' | 'close' | 'retry';
+  feedbackRu: string;
+  modelFr?: string;
+}
+
+export interface DiagnosticSubmission {
+  displayName: string;
+  goal: string;
+  contextNote: string;
+  interests: string[];
+  answers: Array<{
+    id: string;
+    prompt: string;
+    kind: string;
+    answer: string;
+  }>;
+}
+
+export interface DiagnosticResult {
+  cefrLevel: BranchCode;
+  summaryRu: string;
+  strengths: string[];
+  focusAreas: string[];
+  skillUpdates: Array<{
+    id: string;
+    level: number;
+    evidence: string[];
+    gaps: string[];
+  }>;
+  starterCards: SuggestedCard[];
+  firstLesson?: Lesson | null;
+}
+
 export interface LessonProgressEntry {
   stepIdx: number;
   updatedAt: string;
@@ -289,6 +466,9 @@ export interface Snapshot {
   questions: TutorQuestion[];
   cards: Card[];
   reviews: ReviewRecord[];
+  readings: ReadingStory[];
+  scenes: SceneSession[];
+  profile: LearnerProfile | null;
   pendingOutbox: number;
   meta: AppMeta;
   mode: 'local' | 'cloud' | 'auth_required';
